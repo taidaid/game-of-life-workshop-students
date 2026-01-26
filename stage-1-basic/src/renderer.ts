@@ -1,9 +1,10 @@
 /**
  * Canvas-based renderer for Game of Life
- * Handles drawing the grid and cells to a canvas element
+ * Works with sparse data structures (Set of live cell coordinates)
  */
 
-import { GameState } from '../../shared/types.js';
+import { OptimizedGameState } from './game.js';
+import { keyToCell } from '../../shared/utils.js';
 
 export class Renderer {
   private canvas: HTMLCanvasElement;
@@ -12,6 +13,7 @@ export class Renderer {
   private aliveColor: string = '#000000';
   private deadColor: string = '#ffffff';
   private gridColor: string = '#e0e0e0';
+  private showGrid: boolean = true;
   private minCellSize: number = 2;
   private maxCellSize: number = 10;
   private minCanvasWidth: number = 500; // Minimum canvas width in pixels
@@ -69,6 +71,13 @@ export class Renderer {
   }
 
   /**
+   * Set whether to show grid lines
+   */
+  setShowGrid(show: boolean): void {
+    this.showGrid = show;
+  }
+
+  /**
    * Clear the entire canvas
    */
   clear(): void {
@@ -78,26 +87,23 @@ export class Renderer {
   }
 
   /**
-   * Render the entire game state
+   * Render the game state
+   * Works with sparse data structure - only draws live cells
    */
-  render(state: GameState, showGrid: boolean = true): void {
+  render(state: OptimizedGameState): void {
     this.clear();
 
-    const { grid, width, height } = state;
-
-    // Draw cells
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const isAlive = grid[y][x];
-        this.drawCell(x, y, isAlive, showGrid);
-      }
+    // Draw all live cells
+    for (const key of state.liveCells) {
+      const cell = keyToCell(key);
+      this.drawCell(cell.x, cell.y, true);
     }
   }
 
   /**
    * Draw a single cell
    */
-  private drawCell(x: number, y: number, isAlive: boolean, showGrid: boolean): void {
+  private drawCell(x: number, y: number, isAlive: boolean): void {
     const pixelX = x * this.cellSize;
     const pixelY = y * this.cellSize;
 
@@ -106,7 +112,7 @@ export class Renderer {
     this.ctx.fillRect(pixelX, pixelY, this.cellSize, this.cellSize);
 
     // Draw grid lines if enabled
-    if (showGrid) {
+    if (this.showGrid) {
       this.ctx.strokeStyle = this.gridColor;
       this.ctx.lineWidth = 0.5;
       this.ctx.strokeRect(pixelX, pixelY, this.cellSize, this.cellSize);
@@ -227,6 +233,13 @@ export class Renderer {
    */
   getCellSize(): number {
     return this.cellSize;
+  }
+
+  /**
+   * Get the canvas element (for UI event handling)
+   */
+  getCanvas(): HTMLCanvasElement {
+    return this.canvas;
   }
 }
 

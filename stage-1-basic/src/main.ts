@@ -74,7 +74,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Initial render
-  renderer.render(game.getState(), true);
+  renderer.render(game.getState());
 
   // Add some example patterns (optional)
   setupExamplePatterns(game, renderer, ui);
@@ -105,7 +105,7 @@ function setupExamplePatterns(
       10,
       10
     );
-    renderer.render(game.getState(), ui.getElements().gridToggle.checked);
+    renderer.render(game.getState());
     ui['updateUI']();
   });
 
@@ -115,7 +115,7 @@ function setupExamplePatterns(
   blinkerButton.addEventListener('click', () => {
     game.reset();
     game.setPattern([[true, true, true]], 10, 10);
-    renderer.render(game.getState(), ui.getElements().gridToggle.checked);
+    renderer.render(game.getState());
     ui['updateUI']();
   });
 
@@ -132,7 +132,7 @@ function setupExamplePatterns(
       10,
       10
     );
-    renderer.render(game.getState(), ui.getElements().gridToggle.checked);
+    renderer.render(game.getState());
     ui['updateUI']();
   });
 

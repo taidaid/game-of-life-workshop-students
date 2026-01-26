@@ -1,14 +1,23 @@
 /**
- * Core Game of Life engine for Stage 1
- * Implements Conway's Game of Life rules with a 2D array grid representation
+ * Optimized Game of Life engine
+ * Uses sparse data structures (Set of live cell coordinates) for better performance
+ * Only processes cells that are alive or have live neighbors
  */
 
-import { GameState, GameConfig } from '../../shared/types.js';
+import { Cell, GameConfig } from '../../shared/types.js';
 import { SURVIVE_COUNTS, BIRTH_COUNT, DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT } from '../../shared/constants.js';
-import { createEmptyGrid, cloneGrid, isInBounds } from '../../shared/utils.js';
+import { cellToKey, keyToCell, getNeighbors, isInBounds } from '../../shared/utils.js';
+
+export interface OptimizedGameState {
+  liveCells: Set<string>; // Set of cell keys (e.g., "x,y")
+  generation: number;
+  isRunning: boolean;
+  width: number;
+  height: number;
+}
 
 export class GameOfLife {
-  private state: GameState;
+  private state: OptimizedGameState;
   private config: GameConfig;
 
   constructor(config?: Partial<GameConfig>) {
@@ -23,7 +32,7 @@ export class GameOfLife {
     };
 
     this.state = {
-      grid: createEmptyGrid(width, height),
+      liveCells: new Set<string>(),
       generation: 0,
       isRunning: false,
       width,
@@ -34,10 +43,10 @@ export class GameOfLife {
   /**
    * Get the current game state
    */
-  getState(): GameState {
+  getState(): OptimizedGameState {
     return {
       ...this.state,
-      grid: cloneGrid(this.state.grid),
+      liveCells: new Set(this.state.liveCells),
     };
   }
 
@@ -49,11 +58,23 @@ export class GameOfLife {
   }
 
   /**
+   * Check if a cell is alive
+   */
+  isCellAlive(x: number, y: number): boolean {
+    return this.state.liveCells.has(cellToKey({ x, y }));
+  }
+
+  /**
    * Toggle a cell's state at the given coordinates
    */
   toggleCell(x: number, y: number): void {
-    if (isInBounds(x, y, this.state.width, this.state.height)) {
-      this.state.grid[y][x] = !this.state.grid[y][x];
+    if (!this.isInBounds(x, y)) return;
+
+    const key = cellToKey({ x, y });
+    if (this.state.liveCells.has(key)) {
+      this.state.liveCells.delete(key);
+    } else {
+      this.state.liveCells.add(key);
     }
   }
 
@@ -61,8 +82,13 @@ export class GameOfLife {
    * Set a cell's state directly
    */
   setCell(x: number, y: number, alive: boolean): void {
-    if (isInBounds(x, y, this.state.width, this.state.height)) {
-      this.state.grid[y][x] = alive;
+    if (!this.isInBounds(x, y)) return;
+
+    const key = cellToKey({ x, y });
+    if (alive) {
+      this.state.liveCells.add(key);
+    } else {
+      this.state.liveCells.delete(key);
     }
   }
 
@@ -70,56 +96,72 @@ export class GameOfLife {
    * Get the state of a cell
    */
   getCell(x: number, y: number): boolean {
-    if (isInBounds(x, y, this.state.width, this.state.height)) {
-      return this.state.grid[y][x];
-    }
-    return false;
+    return this.isCellAlive(x, y);
   }
 
   /**
-   * Count the number of living neighbors for a cell
+   * Check if coordinates are in bounds
+   */
+  private isInBounds(x: number, y: number): boolean {
+    return x >= 0 && x < this.state.width && y >= 0 && y < this.state.height;
+  }
+
+  /**
+   * Count living neighbors for a cell (only checks cells that could be neighbors)
    */
   private countNeighbors(x: number, y: number): number {
     let count = 0;
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dy === 0) continue; // Skip the cell itself
+    const neighbors = getNeighbors({ x, y });
 
-        const nx = x + dx;
-        const ny = y + dy;
-
-        if (isInBounds(nx, ny, this.state.width, this.state.height)) {
-          if (this.state.grid[ny][nx]) {
-            count++;
-          }
-        }
+    for (const neighbor of neighbors) {
+      if (this.isInBounds(neighbor.x, neighbor.y) && this.isCellAlive(neighbor.x, neighbor.y)) {
+        count++;
       }
     }
+
     return count;
   }
 
   /**
-   * Calculate the next generation based on Conway's rules
+   * Calculate the next generation using sparse data structure
+   * Only processes cells that are alive or have live neighbors
    */
   calculateNextGeneration(): void {
-    const newGrid = createEmptyGrid(this.state.width, this.state.height);
+    const newLiveCells = new Set<string>();
+    const cellsToCheck = new Set<string>();
 
-    for (let y = 0; y < this.state.height; y++) {
-      for (let x = 0; x < this.state.width; x++) {
-        const neighbors = this.countNeighbors(x, y);
-        const isAlive = this.state.grid[y][x];
-
-        if (isAlive) {
-          // Survival: A live cell survives if it has 2 or 3 neighbors
-          newGrid[y][x] = SURVIVE_COUNTS.includes(neighbors);
-        } else {
-          // Birth: A dead cell becomes alive if it has exactly 3 neighbors
-          newGrid[y][x] = neighbors === BIRTH_COUNT;
+    // Collect all cells that need to be checked (live cells and their neighbors)
+    for (const key of this.state.liveCells) {
+      const cell = keyToCell(key);
+      cellsToCheck.add(key);
+      const neighbors = getNeighbors(cell);
+      for (const neighbor of neighbors) {
+        if (this.isInBounds(neighbor.x, neighbor.y)) {
+          cellsToCheck.add(cellToKey(neighbor));
         }
       }
     }
 
-    this.state.grid = newGrid;
+    // Only check cells that are alive or have live neighbors
+    for (const key of cellsToCheck) {
+      const cell = keyToCell(key);
+      const neighbors = this.countNeighbors(cell.x, cell.y);
+      const isAlive = this.state.liveCells.has(key);
+
+      if (isAlive) {
+        // Survival: A live cell survives if it has 2 or 3 neighbors
+        if (SURVIVE_COUNTS.includes(neighbors)) {
+          newLiveCells.add(key);
+        }
+      } else {
+        // Birth: A dead cell becomes alive if it has exactly 3 neighbors
+        if (neighbors === BIRTH_COUNT) {
+          newLiveCells.add(key);
+        }
+      }
+    }
+
+    this.state.liveCells = newLiveCells;
     this.state.generation++;
   }
 
@@ -148,7 +190,7 @@ export class GameOfLife {
    * Reset the game to initial state
    */
   reset(): void {
-    this.state.grid = createEmptyGrid(this.state.width, this.state.height);
+    this.state.liveCells.clear();
     this.state.generation = 0;
     this.state.isRunning = false;
   }
@@ -157,7 +199,7 @@ export class GameOfLife {
    * Clear the grid but keep generation count
    */
   clear(): void {
-    this.state.grid = createEmptyGrid(this.state.width, this.state.height);
+    this.state.liveCells.clear();
   }
 
   /**
@@ -189,8 +231,12 @@ export class GameOfLife {
       for (let x = 0; x < pattern[y].length; x++) {
         const targetX = offsetX + x;
         const targetY = offsetY + y;
-        if (isInBounds(targetX, targetY, this.state.width, this.state.height)) {
-          this.state.grid[targetY][targetX] = pattern[y][x];
+        if (this.isInBounds(targetX, targetY)) {
+          if (pattern[y][x]) {
+            this.state.liveCells.add(cellToKey({ x: targetX, y: targetY }));
+          } else {
+            this.state.liveCells.delete(cellToKey({ x: targetX, y: targetY }));
+          }
         }
       }
     }
@@ -200,7 +246,7 @@ export class GameOfLife {
    * Resize the grid to new dimensions
    * @param width New grid width
    * @param height New grid height
-   * @param preserveCells If true, try to preserve existing cells (cells outside bounds are lost)
+   * @param preserveCells If true, try to preserve existing cells (cells outside bounds are removed)
    */
   resizeGrid(width: number, height: number, preserveCells: boolean = false): void {
     const newWidth = Math.max(10, Math.min(1000, width)); // Clamp between 10 and 1000
@@ -210,23 +256,39 @@ export class GameOfLife {
       return; // No change needed
     }
 
-    const newGrid = createEmptyGrid(newWidth, newHeight);
-
-    // Optionally preserve existing cells that fit in the new grid
+    // Filter out cells that are outside the new bounds
+    const newLiveCells = new Set<string>();
     if (preserveCells) {
-      const minWidth = Math.min(this.state.width, newWidth);
-      const minHeight = Math.min(this.state.height, newHeight);
-      for (let y = 0; y < minHeight; y++) {
-        for (let x = 0; x < minWidth; x++) {
-          newGrid[y][x] = this.state.grid[y][x];
+      for (const key of this.state.liveCells) {
+        const cell = keyToCell(key);
+        if (cell.x < newWidth && cell.y < newHeight) {
+          newLiveCells.add(key);
         }
       }
     }
 
-    this.state.grid = newGrid;
+    this.state.liveCells = newLiveCells;
     this.state.width = newWidth;
     this.state.height = newHeight;
     this.config.width = newWidth;
     this.config.height = newHeight;
+  }
+
+  /**
+   * Convert sparse representation to 2D array (for compatibility)
+   */
+  toGridArray(): boolean[][] {
+    const grid: boolean[][] = Array(this.state.height)
+      .fill(null)
+      .map(() => Array(this.state.width).fill(false));
+
+    for (const key of this.state.liveCells) {
+      const cell = keyToCell(key);
+      if (this.isInBounds(cell.x, cell.y)) {
+        grid[cell.y][cell.x] = true;
+      }
+    }
+
+    return grid;
   }
 }
