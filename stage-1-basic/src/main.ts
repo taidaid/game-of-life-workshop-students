@@ -1,18 +1,21 @@
 /**
  * Main application entry point for Stage 1
  * Initializes the game, renderer, and UI
+ * Includes optional WebGL renderer for GPU-accelerated rendering
  */
 
 import { GameOfLife } from './game.js';
 import { Renderer } from './renderer.js';
+import { WebGLRenderer } from './webgl-renderer.js';
 import { UIController } from './ui.js';
 import { DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT, DEFAULT_CELL_SIZE } from '../../shared/constants.js';
 
 // Initialize when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
-  // Get canvas element
-  const canvas = document.getElementById('gameCanvas') as HTMLCanvasElement;
-  if (!canvas) {
+  // Get canvas element container
+  const canvasContainer = document.getElementById('gameCanvas')?.parentElement;
+  const canvasElement = document.getElementById('gameCanvas') as HTMLCanvasElement;
+  if (!canvasElement) {
     throw new Error('Canvas element with id "gameCanvas" not found');
   }
 
@@ -24,12 +27,39 @@ document.addEventListener('DOMContentLoaded', () => {
     speed: 100,
   });
 
-  // Create renderer
-  const renderer = new Renderer(canvas, DEFAULT_CELL_SIZE);
-  renderer.resize(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT);
+  // Create Canvas 2D renderer (use the original canvas)
+  const canvasRenderer = new Renderer(canvasElement, DEFAULT_CELL_SIZE);
+  canvasRenderer.resize(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT);
+
+  // Try to create WebGL renderer on a separate canvas
+  // Note: A canvas can only have one context type (2D or WebGL), so we need separate canvases
+  let webglRenderer: WebGLRenderer | undefined;
+  let webglCanvas: HTMLCanvasElement | undefined;
+  
+  if (canvasContainer) {
+    try {
+      // Create a separate canvas for WebGL (initially hidden)
+      webglCanvas = document.createElement('canvas');
+      webglCanvas.id = 'gameCanvasWebGL';
+      webglCanvas.style.display = 'none';
+      webglCanvas.style.width = canvasElement.style.width;
+      webglCanvas.style.height = canvasElement.style.height;
+      canvasContainer.appendChild(webglCanvas);
+      
+      webglRenderer = new WebGLRenderer(webglCanvas, DEFAULT_CELL_SIZE);
+      webglRenderer.resize(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT);
+    } catch (error) {
+      console.warn('WebGL renderer not available:', error);
+      if (webglCanvas && webglCanvas.parentElement) {
+        webglCanvas.parentElement.removeChild(webglCanvas);
+      }
+      webglRenderer = undefined;
+      webglCanvas = undefined;
+    }
+  }
 
   // Create UI controller
-  const ui = new UIController(game, renderer);
+  const ui = new UIController(game, canvasRenderer, webglRenderer);
   ui.initialize();
 
   // Mount UI elements
@@ -67,6 +97,17 @@ document.addEventListener('DOMContentLoaded', () => {
     gridSizeContainer.appendChild(elements.gridSizeInput);
     gridSizeContainer.appendChild(elements.gridSizeDisplay);
     controlsPanel.appendChild(gridSizeContainer);
+
+    // Renderer toggle (only if WebGL is available)
+    if (webglRenderer) {
+      const rendererContainer = document.createElement('div');
+      rendererContainer.style.display = 'flex';
+      rendererContainer.style.alignItems = 'center';
+      rendererContainer.style.gap = '10px';
+      rendererContainer.appendChild(elements.rendererToggle);
+      rendererContainer.appendChild(document.createTextNode('Use WebGL'));
+      controlsPanel.appendChild(rendererContainer);
+    }
   }
 
   if (infoPanel) {
@@ -74,10 +115,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // Initial render
-  renderer.render(game.getState(), true);
+  canvasRenderer.render(game.getState(), true);
 
   // Add some example patterns (optional)
-  setupExamplePatterns(game, renderer, ui);
+  setupExamplePatterns(game, canvasRenderer, ui);
 });
 
 /**
@@ -85,11 +126,21 @@ document.addEventListener('DOMContentLoaded', () => {
  */
 function setupExamplePatterns(
   game: GameOfLife,
-  renderer: Renderer,
+  canvasRenderer: Renderer,
   ui: UIController
 ): void {
   const patternsPanel = document.getElementById('patterns');
   if (!patternsPanel) return;
+
+  // Helper to render after pattern is set
+  const renderPattern = () => {
+    const state = game.getState();
+    const showGrid = ui.getElements().gridToggle.checked;
+    // Use the canvas renderer directly for pattern setup (UI will handle switching)
+    canvasRenderer.render(state, showGrid);
+    // Access private method for UI update
+    (ui as any)['updateUI']();
+  };
 
   // Glider pattern
   const gliderButton = document.createElement('button');
@@ -105,8 +156,7 @@ function setupExamplePatterns(
       10,
       10
     );
-    renderer.render(game.getState(), ui.getElements().gridToggle.checked);
-    ui['updateUI']();
+    renderPattern();
   });
 
   // Blinker pattern
@@ -115,8 +165,7 @@ function setupExamplePatterns(
   blinkerButton.addEventListener('click', () => {
     game.reset();
     game.setPattern([[true, true, true]], 10, 10);
-    renderer.render(game.getState(), ui.getElements().gridToggle.checked);
-    ui['updateUI']();
+    renderPattern();
   });
 
   // Block pattern
@@ -132,8 +181,7 @@ function setupExamplePatterns(
       10,
       10
     );
-    renderer.render(game.getState(), ui.getElements().gridToggle.checked);
-    ui['updateUI']();
+    renderPattern();
   });
 
   patternsPanel.appendChild(gliderButton);

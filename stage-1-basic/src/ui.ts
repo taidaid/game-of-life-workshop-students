@@ -4,10 +4,13 @@
 
 import { GameOfLife } from './game.js';
 import { Renderer } from './renderer.js';
+import { WebGLRenderer } from './webgl-renderer.js';
 
 export class UIController {
   private game: GameOfLife;
-  private renderer: Renderer;
+  private canvasRenderer: Renderer;
+  private webglRenderer: WebGLRenderer | undefined;
+  private useWebGL: boolean = false;
   private animationFrameId: number | null = null;
   private lastUpdateTime: number = 0;
   private isMouseDown: boolean = false;
@@ -25,11 +28,13 @@ export class UIController {
   private gridToggle: HTMLInputElement;
   private gridSizeInput: HTMLInputElement;
   private gridSizeDisplay: HTMLElement;
+  private rendererToggle: HTMLInputElement;
 
-  constructor(game: GameOfLife, renderer: Renderer) {
+  constructor(game: GameOfLife, canvasRenderer: Renderer, webglRenderer?: WebGLRenderer) {
     this.game = game;
-    this.renderer = renderer;
-    this.canvas = renderer['canvas'];
+    this.canvasRenderer = canvasRenderer;
+    this.webglRenderer = webglRenderer;
+    this.canvas = canvasRenderer.getCanvas();
 
     // Get UI elements (will be set by initialize)
     this.startPauseButton = document.createElement('button');
@@ -41,6 +46,7 @@ export class UIController {
     this.gridToggle = document.createElement('input');
     this.gridSizeInput = document.createElement('input');
     this.gridSizeDisplay = document.createElement('span');
+    this.rendererToggle = document.createElement('input');
   }
 
   /**
@@ -70,7 +76,7 @@ export class UIController {
     this.resetButton.addEventListener('click', () => {
       this.game.reset();
       this.updateUI();
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      this.render();
     });
 
     // Clear button
@@ -78,7 +84,7 @@ export class UIController {
     this.clearButton.addEventListener('click', () => {
       this.game.clear();
       this.updateUI();
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      this.render();
     });
 
     // Speed slider
@@ -96,8 +102,19 @@ export class UIController {
     this.gridToggle.type = 'checkbox';
     this.gridToggle.checked = true;
     this.gridToggle.addEventListener('change', () => {
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      this.getActiveRenderer().setShowGrid(this.gridToggle.checked);
+      this.render();
     });
+
+    // Renderer toggle (only if WebGL is available)
+    if (this.webglRenderer) {
+      this.rendererToggle.type = 'checkbox';
+      this.rendererToggle.checked = false;
+      this.rendererToggle.addEventListener('change', () => {
+        this.useWebGL = this.rendererToggle.checked;
+        this.switchRenderer();
+      });
+    }
 
     // Grid size input
     this.gridSizeInput.type = 'number';
@@ -112,7 +129,7 @@ export class UIController {
         this.game.resizeGrid(size, size, false); // Clear grid on resize
         this.resizeCanvasToFit(size, size);
         this.updateGridSizeDisplay();
-        this.renderer.render(this.game.getState(), this.gridToggle.checked);
+        this.render();
         this.updateUI();
       } else {
         // Reset to current size if invalid
@@ -134,7 +151,7 @@ export class UIController {
       resizeTimeout = window.setTimeout(() => {
         const config = this.game.getConfig();
         this.resizeCanvasToFit(config.width, config.height);
-        this.renderer.render(this.game.getState(), this.gridToggle.checked);
+        this.render();
       }, 250); // Wait 250ms after last resize event
     });
   }
@@ -143,7 +160,57 @@ export class UIController {
    * Resize canvas to fit viewport with responsive cell sizing
    */
   private resizeCanvasToFit(gridWidth: number, gridHeight: number): void {
-    this.renderer.resize(gridWidth, gridHeight);
+    this.canvasRenderer.resize(gridWidth, gridHeight);
+    if (this.webglRenderer) {
+      this.webglRenderer.resize(gridWidth, gridHeight);
+    }
+  }
+
+  // Store event handlers so we can remove them later
+  private mouseDownHandler: ((e: MouseEvent) => void) | null = null;
+  private mouseMoveHandler: ((e: MouseEvent) => void) | null = null;
+  private mouseUpHandler: (() => void) | null = null;
+  private mouseLeaveHandler: (() => void) | null = null;
+  private touchStartHandler: ((e: TouchEvent) => void) | null = null;
+  private touchMoveHandler: ((e: TouchEvent) => void) | null = null;
+  private touchEndHandler: ((e: TouchEvent) => void) | null = null;
+
+  /**
+   * Remove canvas event listeners
+   */
+  private removeCanvasEvents(): void {
+    if (!this.canvas) return;
+
+    if (this.mouseDownHandler) {
+      this.canvas.removeEventListener('mousedown', this.mouseDownHandler);
+    }
+    if (this.mouseMoveHandler) {
+      this.canvas.removeEventListener('mousemove', this.mouseMoveHandler);
+    }
+    if (this.mouseUpHandler) {
+      this.canvas.removeEventListener('mouseup', this.mouseUpHandler);
+    }
+    if (this.mouseLeaveHandler) {
+      this.canvas.removeEventListener('mouseleave', this.mouseLeaveHandler);
+    }
+    if (this.touchStartHandler) {
+      this.canvas.removeEventListener('touchstart', this.touchStartHandler);
+    }
+    if (this.touchMoveHandler) {
+      this.canvas.removeEventListener('touchmove', this.touchMoveHandler);
+    }
+    if (this.touchEndHandler) {
+      this.canvas.removeEventListener('touchend', this.touchEndHandler);
+    }
+
+    // Clear handlers
+    this.mouseDownHandler = null;
+    this.mouseMoveHandler = null;
+    this.mouseUpHandler = null;
+    this.mouseLeaveHandler = null;
+    this.touchStartHandler = null;
+    this.touchMoveHandler = null;
+    this.touchEndHandler = null;
   }
 
   /**
@@ -151,58 +218,65 @@ export class UIController {
    */
   private setupCanvasEvents(): void {
     // Mouse events for drawing cells
-    this.canvas.addEventListener('mousedown', (e) => {
+    this.mouseDownHandler = (e) => {
       this.isMouseDown = true;
       this.handleCellClick(e);
-    });
+    };
+    this.canvas.addEventListener('mousedown', this.mouseDownHandler);
 
-    this.canvas.addEventListener('mousemove', (e) => {
+    this.mouseMoveHandler = (e) => {
       if (this.isMouseDown) {
         this.handleCellClick(e);
       }
-    });
+    };
+    this.canvas.addEventListener('mousemove', this.mouseMoveHandler);
 
-    this.canvas.addEventListener('mouseup', () => {
+    this.mouseUpHandler = () => {
       this.isMouseDown = false;
       this.lastCellX = -1;
       this.lastCellY = -1;
-    });
+    };
+    this.canvas.addEventListener('mouseup', this.mouseUpHandler);
 
-    this.canvas.addEventListener('mouseleave', () => {
+    this.mouseLeaveHandler = () => {
       this.isMouseDown = false;
       this.lastCellX = -1;
       this.lastCellY = -1;
-    });
+    };
+    this.canvas.addEventListener('mouseleave', this.mouseLeaveHandler);
 
     // Touch events for mobile
-    this.canvas.addEventListener('touchstart', (e) => {
+    this.touchStartHandler = (e) => {
       e.preventDefault();
       this.isMouseDown = true;
       const touch = e.touches[0];
       this.handleCellClick(touch);
-    });
+    };
+    this.canvas.addEventListener('touchstart', this.touchStartHandler);
 
-    this.canvas.addEventListener('touchmove', (e) => {
+    this.touchMoveHandler = (e) => {
       e.preventDefault();
       if (this.isMouseDown) {
         const touch = e.touches[0];
         this.handleCellClick(touch);
       }
-    });
+    };
+    this.canvas.addEventListener('touchmove', this.touchMoveHandler);
 
-    this.canvas.addEventListener('touchend', (e) => {
+    this.touchEndHandler = (e) => {
       e.preventDefault();
       this.isMouseDown = false;
       this.lastCellX = -1;
       this.lastCellY = -1;
-    });
+    };
+    this.canvas.addEventListener('touchend', this.touchEndHandler);
   }
 
   /**
    * Handle cell click/touch interaction
    */
   private handleCellClick(e: MouseEvent | Touch): void {
-    const coords = this.renderer.canvasToGrid(e.clientX, e.clientY);
+    const coords = this.getActiveRenderer().canvasToGrid(e.clientX, e.clientY);
     if (!coords) return;
 
     const { gridX, gridY } = coords;
@@ -218,7 +292,7 @@ export class UIController {
     // Toggle cell
     this.game.toggleCell(gridX, gridY);
     this.updateUI();
-    this.renderer.render(this.game.getState(), this.gridToggle.checked);
+    this.render();
   }
 
   /**
@@ -270,11 +344,67 @@ export class UIController {
       }
 
       // Always render (handles cell toggling when paused)
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      this.render();
     };
 
     this.lastUpdateTime = performance.now();
     this.animationFrameId = requestAnimationFrame(loop);
+  }
+
+  /**
+   * Get the currently active renderer
+   */
+  private getActiveRenderer(): Renderer | WebGLRenderer {
+    return this.useWebGL && this.webglRenderer ? this.webglRenderer : this.canvasRenderer;
+  }
+
+  /**
+   * Switch between renderers
+   */
+  private switchRenderer(): void {
+    const state = this.game.getState();
+    const showGrid = this.gridToggle.checked;
+
+    // Remove event listeners from current canvas
+    this.removeCanvasEvents();
+
+    if (this.useWebGL && this.webglRenderer) {
+      // Switch to WebGL
+      // Make canvas visible first so getBoundingClientRect() works correctly
+      this.canvasRenderer.getCanvas().style.display = 'none';
+      this.webglRenderer.getCanvas().style.display = 'block';
+      
+      // Sync cell size and ensure WebGL canvas is properly sized
+      const canvasCellSize = this.canvasRenderer.getCellSize();
+      this.webglRenderer.setCellSize(canvasCellSize);
+      const config = this.game.getConfig();
+      this.webglRenderer.resize(config.width, config.height);
+      
+      this.canvas = this.webglRenderer.getCanvas();
+      this.webglRenderer.setShowGrid(showGrid);
+      this.webglRenderer.render(state, showGrid);
+    } else {
+      // Switch to Canvas 2D
+      if (this.webglRenderer) {
+        this.webglRenderer.getCanvas().style.display = 'none';
+      }
+      this.canvasRenderer.getCanvas().style.display = 'block';
+      this.canvas = this.canvasRenderer.getCanvas();
+      this.canvasRenderer.render(state, showGrid);
+    }
+
+    // Re-attach event listeners to the new canvas
+    this.setupCanvasEvents();
+  }
+
+  /**
+   * Render using the active renderer
+   */
+  private render(): void {
+    const state = this.game.getState();
+    const showGrid = this.gridToggle.checked;
+    const renderer = this.getActiveRenderer();
+    renderer.render(state, showGrid);
   }
 
   /**
@@ -290,6 +420,7 @@ export class UIController {
     gridToggle: HTMLInputElement;
     gridSizeInput: HTMLInputElement;
     gridSizeDisplay: HTMLElement;
+    rendererToggle: HTMLInputElement;
     canvas: HTMLCanvasElement;
   } {
     return {
@@ -302,6 +433,7 @@ export class UIController {
       gridToggle: this.gridToggle,
       gridSizeInput: this.gridSizeInput,
       gridSizeDisplay: this.gridSizeDisplay,
+      rendererToggle: this.rendererToggle,
       canvas: this.canvas,
     };
   }

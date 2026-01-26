@@ -12,6 +12,7 @@ export class Renderer {
   private aliveColor: string = '#000000';
   private deadColor: string = '#ffffff';
   private gridColor: string = '#e0e0e0';
+  private showGrid: boolean = true;
   private minCellSize: number = 2;
   private maxCellSize: number = 10;
   private minCanvasWidth: number = 500; // Minimum canvas width in pixels
@@ -69,6 +70,13 @@ export class Renderer {
   }
 
   /**
+   * Set whether to show grid lines
+   */
+  setShowGrid(show: boolean): void {
+    this.showGrid = show;
+  }
+
+  /**
    * Clear the entire canvas
    */
   clear(): void {
@@ -80,7 +88,11 @@ export class Renderer {
   /**
    * Render the entire game state
    */
-  render(state: GameState, showGrid: boolean = true): void {
+  render(state: GameState, showGrid?: boolean): void {
+    // Use parameter if provided, otherwise use stored value
+    const shouldShowGrid = showGrid !== undefined ? showGrid : this.showGrid;
+    this.showGrid = shouldShowGrid;
+    
     this.clear();
 
     const { grid, width, height } = state;
@@ -89,7 +101,7 @@ export class Renderer {
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const isAlive = grid[y][x];
-        this.drawCell(x, y, isAlive, showGrid);
+        this.drawCell(x, y, isAlive, shouldShowGrid);
       }
     }
   }
@@ -227,6 +239,13 @@ export class Renderer {
    */
   getCellSize(): number {
     return this.cellSize;
+  }
+
+  /**
+   * Get the canvas element (for UI event handling)
+   */
+  getCanvas(): HTMLCanvasElement {
+    return this.canvas;
   }
 }
 
