@@ -124,6 +124,15 @@ export class GameOfLife {
   }
 
   /**
+   * Update game state from worker calculation result
+   * Used when using Web Workers for async calculation
+   */
+  updateStateFromWorker(grid: boolean[][]): void {
+    this.state.grid = grid;
+    this.state.generation++;
+  }
+
+  /**
    * Start the simulation
    */
   start(): void {

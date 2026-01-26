@@ -1,11 +1,13 @@
 /**
  * Main application entry point for Stage 1
  * Initializes the game, renderer, and UI
+ * Includes optional Web Worker support for performance
  */
 
 import { GameOfLife } from './game.js';
 import { Renderer } from './renderer.js';
 import { UIController } from './ui.js';
+import { WorkerManager } from './worker-manager.js';
 import { DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT, DEFAULT_CELL_SIZE } from '../../shared/constants.js';
 
 // Initialize when DOM is ready
@@ -27,6 +29,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // Create renderer
   const renderer = new Renderer(canvas, DEFAULT_CELL_SIZE);
   renderer.resize(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT);
+
+  // Create worker manager
+  const workerManager = new WorkerManager();
+  // Default to false - user must opt-in via UI toggle
+  // This allows users to compare performance with/without workers
+  let useWorkers = false;
+  let pendingWorkerCalculation: Promise<void> | null = null;
 
   // Create UI controller
   const ui = new UIController(game, renderer);
@@ -73,8 +82,99 @@ document.addEventListener('DOMContentLoaded', () => {
     infoPanel.appendChild(elements.generationDisplay);
   }
 
+  // Add worker toggle to UI
+  const workerToggle = document.createElement('input');
+  workerToggle.type = 'checkbox';
+  workerToggle.id = 'useWorker';
+  workerToggle.checked = false;
+  workerToggle.disabled = !workerManager.isAvailable();
+
+  const workerLabel = document.createElement('label');
+  workerLabel.htmlFor = 'useWorker';
+  workerLabel.textContent = workerManager.isAvailable() 
+    ? 'Use Web Worker' 
+    : 'Use Web Worker (not available)';
+  if (!workerManager.isAvailable()) {
+    workerLabel.style.color = '#999';
+    workerLabel.style.cursor = 'not-allowed';
+  }
+
+  const workerContainer = document.createElement('div');
+  workerContainer.style.display = 'flex';
+  workerContainer.style.alignItems = 'center';
+  workerContainer.style.gap = '10px';
+  workerContainer.appendChild(workerToggle);
+  workerContainer.appendChild(workerLabel);
+
+  if (controlsPanel) {
+    controlsPanel.appendChild(workerContainer);
+  }
+
+  // Worker toggle handler
+  workerToggle.addEventListener('change', () => {
+    useWorkers = workerToggle.checked && workerManager.isAvailable();
+    // Cancel any pending worker calculation
+    pendingWorkerCalculation = null;
+    
+    // Log the change for debugging
+    console.log(`Web Workers ${useWorkers ? 'enabled' : 'disabled'}`);
+  });
+
+  // Game loop with optional worker support
+  let lastUpdateTime = performance.now();
+  const gameLoop = () => {
+    requestAnimationFrame(gameLoop);
+
+    if (game.isRunning()) {
+      const currentTime = performance.now();
+      const elapsed = currentTime - lastUpdateTime;
+      const speed = game.getConfig().speed;
+
+      if (elapsed >= speed) {
+        // Check if we're waiting for a worker calculation
+        if (pendingWorkerCalculation) {
+          // Still waiting for async worker calculation, skip this frame
+        } else if (useWorkers && workerManager.isAvailable()) {
+          // Use worker for async calculation
+          const state = game.getState();
+          
+          pendingWorkerCalculation = workerManager
+            .calculateNextGeneration(state)
+            .then((result) => {
+              // Update game state with worker result
+              game.updateStateFromWorker(result.grid);
+              
+              lastUpdateTime = performance.now();
+              ui['updateUI']();
+              pendingWorkerCalculation = null;
+            })
+            .catch((error) => {
+              console.error('Worker calculation failed, falling back to sync:', error);
+              // Fallback to synchronous calculation
+              game.calculateNextGeneration();
+              
+              lastUpdateTime = performance.now();
+              ui['updateUI']();
+              pendingWorkerCalculation = null;
+            });
+        } else {
+          // Synchronous calculation (fallback or workers disabled)
+          game.calculateNextGeneration();
+          lastUpdateTime = currentTime;
+          ui['updateUI']();
+        }
+      }
+    }
+
+    // Render
+    renderer.render(game.getState(), ui.getElements().gridToggle.checked);
+  };
+
   // Initial render
   renderer.render(game.getState(), true);
+
+  // Start game loop
+  requestAnimationFrame(gameLoop);
 
   // Add some example patterns (optional)
   setupExamplePatterns(game, renderer, ui);
