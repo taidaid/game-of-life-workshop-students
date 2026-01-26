@@ -1,6 +1,6 @@
 /**
- * Canvas-based renderer for Game of Life
- * Handles drawing the grid and cells to a canvas element
+ * Canvas-based renderer for Game of Life with dirty tracking
+ * Only redraws cells that have changed for better performance
  */
 
 import { GameState } from '../../shared/types.js';
@@ -12,10 +12,14 @@ export class Renderer {
   private aliveColor: string = '#000000';
   private deadColor: string = '#ffffff';
   private gridColor: string = '#e0e0e0';
+  private showGrid: boolean = true;
   private minCellSize: number = 2;
   private maxCellSize: number = 10;
   private minCanvasWidth: number = 500; // Minimum canvas width in pixels
   private minCanvasHeight: number = 500; // Minimum canvas height in pixels
+
+  // Dirty tracking - stores previous grid state
+  private previousGrid: boolean[][] | null = null;
 
   constructor(canvas: HTMLCanvasElement, cellSize: number = 10) {
     this.canvas = canvas;
@@ -69,35 +73,76 @@ export class Renderer {
   }
 
   /**
+   * Set whether to show grid lines
+   */
+  setShowGrid(show: boolean): void {
+    this.showGrid = show;
+  }
+
+  /**
    * Clear the entire canvas
    */
   clear(): void {
     const width = this.canvas.width / (window.devicePixelRatio || 1);
     const height = this.canvas.height / (window.devicePixelRatio || 1);
     this.ctx.clearRect(0, 0, width, height);
+    this.previousGrid = null; // Reset tracking
   }
 
   /**
-   * Render the entire game state
+   * Render the game state with dirty tracking
+   * Only redraws cells that have changed
    */
-  render(state: GameState, showGrid: boolean = true): void {
+  render(state: GameState, forceFullRender: boolean = false): void {
+    const { grid, width, height } = state;
+
+    if (forceFullRender || this.previousGrid === null) {
+      // Full render for initial render or when forced
+      this.fullRender(state);
+      return;
+    }
+
+    // Dirty tracking: only render changed cells
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const currentState = grid[y][x];
+        const previousState = this.previousGrid[y][x];
+
+        // Only redraw if cell state changed
+        if (currentState !== previousState) {
+          this.drawCell(x, y, currentState);
+        }
+      }
+    }
+
+    // Update previous grid state
+    this.previousGrid = grid.map(row => [...row]);
+  }
+
+  /**
+   * Full render of all cells (used for initial render or when forced)
+   */
+  private fullRender(state: GameState): void {
     this.clear();
 
     const { grid, width, height } = state;
 
-    // Draw cells
+    // Draw all cells
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const isAlive = grid[y][x];
-        this.drawCell(x, y, isAlive, showGrid);
+        this.drawCell(x, y, isAlive);
       }
     }
+
+    // Store current state for dirty tracking
+    this.previousGrid = grid.map(row => [...row]);
   }
 
   /**
    * Draw a single cell
    */
-  private drawCell(x: number, y: number, isAlive: boolean, showGrid: boolean): void {
+  private drawCell(x: number, y: number, isAlive: boolean): void {
     const pixelX = x * this.cellSize;
     const pixelY = y * this.cellSize;
 
@@ -106,7 +151,7 @@ export class Renderer {
     this.ctx.fillRect(pixelX, pixelY, this.cellSize, this.cellSize);
 
     // Draw grid lines if enabled
-    if (showGrid) {
+    if (this.showGrid) {
       this.ctx.strokeStyle = this.gridColor;
       this.ctx.lineWidth = 0.5;
       this.ctx.strokeRect(pixelX, pixelY, this.cellSize, this.cellSize);
@@ -227,6 +272,13 @@ export class Renderer {
    */
   getCellSize(): number {
     return this.cellSize;
+  }
+
+  /**
+   * Get the canvas element (for UI event handling)
+   */
+  getCanvas(): HTMLCanvasElement {
+    return this.canvas;
   }
 }
 

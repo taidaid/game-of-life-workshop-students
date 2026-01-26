@@ -29,7 +29,7 @@ export class UIController {
   constructor(game: GameOfLife, renderer: Renderer) {
     this.game = game;
     this.renderer = renderer;
-    this.canvas = renderer['canvas'];
+    this.canvas = renderer.getCanvas();
 
     // Get UI elements (will be set by initialize)
     this.startPauseButton = document.createElement('button');
@@ -70,7 +70,7 @@ export class UIController {
     this.resetButton.addEventListener('click', () => {
       this.game.reset();
       this.updateUI();
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      this.renderer.render(this.game.getState(), true);
     });
 
     // Clear button
@@ -78,7 +78,7 @@ export class UIController {
     this.clearButton.addEventListener('click', () => {
       this.game.clear();
       this.updateUI();
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      this.renderer.render(this.game.getState(), true);
     });
 
     // Speed slider
@@ -95,8 +95,10 @@ export class UIController {
     // Grid toggle
     this.gridToggle.type = 'checkbox';
     this.gridToggle.checked = true;
+    this.renderer.setShowGrid(this.gridToggle.checked);
     this.gridToggle.addEventListener('change', () => {
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      this.renderer.setShowGrid(this.gridToggle.checked);
+      this.renderer.render(this.game.getState(), true);
     });
 
     // Grid size input
@@ -112,7 +114,7 @@ export class UIController {
         this.game.resizeGrid(size, size, false); // Clear grid on resize
         this.resizeCanvasToFit(size, size);
         this.updateGridSizeDisplay();
-        this.renderer.render(this.game.getState(), this.gridToggle.checked);
+        this.renderer.render(this.game.getState(), true);
         this.updateUI();
       } else {
         // Reset to current size if invalid
@@ -134,7 +136,7 @@ export class UIController {
       resizeTimeout = window.setTimeout(() => {
         const config = this.game.getConfig();
         this.resizeCanvasToFit(config.width, config.height);
-        this.renderer.render(this.game.getState(), this.gridToggle.checked);
+        this.renderer.render(this.game.getState(), true);
       }, 250); // Wait 250ms after last resize event
     });
   }
@@ -218,7 +220,7 @@ export class UIController {
     // Toggle cell
     this.game.toggleCell(gridX, gridY);
     this.updateUI();
-    this.renderer.render(this.game.getState(), this.gridToggle.checked);
+    this.renderer.render(this.game.getState(), false);
   }
 
   /**
@@ -270,7 +272,8 @@ export class UIController {
       }
 
       // Always render (handles cell toggling when paused)
-      this.renderer.render(this.game.getState(), this.gridToggle.checked);
+      // Use incremental render (false) for better performance
+      this.renderer.render(this.game.getState(), false);
     };
 
     this.lastUpdateTime = performance.now();
