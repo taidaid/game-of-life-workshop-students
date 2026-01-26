@@ -1,10 +1,10 @@
 /**
  * Core Game of Life engine for Stage 1
- * Student skeleton: Conway's rules are intentionally left as TODOs.
+ * Implements Conway's Game of Life rules with a 2D array grid representation
  */
 
 import { GameState, GameConfig } from '../../shared/types.js';
-import { DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT } from '../../shared/constants.js';
+import { SURVIVE_COUNTS, BIRTH_COUNT, DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT } from '../../shared/constants.js';
 import { createEmptyGrid, cloneGrid, isInBounds } from '../../shared/utils.js';
 
 export class GameOfLife {
@@ -80,34 +80,46 @@ export class GameOfLife {
    * Count the number of living neighbors for a cell
    */
   private countNeighbors(x: number, y: number): number {
-    // TODO (students): Implement neighbor counting (8-way adjacency).
-    // Rules reminder: check the 8 surrounding cells around (x, y).
-    // - Make sure you do NOT count the cell itself.
-    // - Use `isInBounds(nx, ny, width, height)` to avoid out-of-range reads.
-    //
-    // Tip: iterate dx/dy in [-1..1] and skip (0, 0).
-    console.log('countNeighbors', x, y);
-    return 0;
+    let count = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue; // Skip the cell itself
+
+        const nx = x + dx;
+        const ny = y + dy;
+
+        if (isInBounds(nx, ny, this.state.width, this.state.height)) {
+          if (this.state.grid[ny][nx]) {
+            count++;
+          }
+        }
+      }
+    }
+    return count;
   }
 
   /**
    * Calculate the next generation based on Conway's rules
    */
   calculateNextGeneration(): void {
-    // TODO (students): Implement Conway's Game of Life step.
-    //
-    // Requirements:
-    // - Compute a NEW grid (do not mutate the existing grid while reading from it)
-    // - For each cell, use `countNeighbors(x, y)`
-    // - Apply Conway's rules:
-    //   - Survival: live cell survives with 2 or 3 neighbors
-    //   - Birth: dead cell becomes alive with exactly 3 neighbors
-    // - Replace `this.state.grid` and increment `this.state.generation`
-    //
-    // Placeholder behavior (so the UI keeps running):
-    // - call countNeighbors() so the method is used (keeps TypeScript strictness happy)
-    // - increment generation, keep grid unchanged
-    console.log('calculateNextGeneration', this.countNeighbors(0, 0));
+    const newGrid = createEmptyGrid(this.state.width, this.state.height);
+
+    for (let y = 0; y < this.state.height; y++) {
+      for (let x = 0; x < this.state.width; x++) {
+        const neighbors = this.countNeighbors(x, y);
+        const isAlive = this.state.grid[y][x];
+
+        if (isAlive) {
+          // Survival: A live cell survives if it has 2 or 3 neighbors
+          newGrid[y][x] = SURVIVE_COUNTS.includes(neighbors);
+        } else {
+          // Birth: A dead cell becomes alive if it has exactly 3 neighbors
+          newGrid[y][x] = neighbors === BIRTH_COUNT;
+        }
+      }
+    }
+
+    this.state.grid = newGrid;
     this.state.generation++;
   }
 
