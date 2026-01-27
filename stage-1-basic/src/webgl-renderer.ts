@@ -29,7 +29,7 @@ precision mediump float;
 uniform sampler2D u_texture;
 uniform vec2 u_gridSize;      // Grid dimensions (width, height)
 uniform vec2 u_canvasSize;     // Canvas dimensions in pixels
-uniform float u_cellSize;      // Cell size in pixels
+uniform float u_cellSize;      // Cell size in CSS pixels
 uniform vec3 u_aliveColor;     // RGB color for alive cells
 uniform vec3 u_deadColor;      // RGB color for dead cells
 uniform vec3 u_gridColor;      // RGB color for grid lines
@@ -56,21 +56,56 @@ void main() {
     // Calculate position within the cell (0.0 to 1.0 in texture space)
     vec2 cellPos = fract(v_texCoord * u_gridSize);
     
+    // Check if we're on the outermost border (edge of the entire grid)
+    bool isLeftEdge = cellCoord.x < 0.5;
+    bool isRightEdge = cellCoord.x >= (u_gridSize.x - 0.5);
+    bool isTopEdge = cellCoord.y < 0.5;
+    bool isBottomEdge = cellCoord.y >= (u_gridSize.y - 0.5);
+    bool isOuterBorder = (isLeftEdge && cellPos.x < 0.15) || 
+                         (isRightEdge && cellPos.x > 0.85) ||
+                         (isTopEdge && cellPos.y < 0.15) || 
+                         (isBottomEdge && cellPos.y > 0.85);
+    
     // Calculate grid line width in texture space
-    // Grid line should be approximately 0.5 pixels wide on screen
-    // Convert: 0.5 screen pixels / (cell size in pixels) = grid line width in cell-local space
+    // Grid line should be approximately 0.5 CSS pixels wide
+    // Convert CSS pixels to texture space: 0.5 / u_cellSize
     float gridLineWidth = 0.5 / u_cellSize;
     
-    // Clamp to reasonable bounds (don't make grid lines too thick)
-    gridLineWidth = min(gridLineWidth, 0.1);
+    // Ensure minimum visibility - don't let grid lines get too thin
+    gridLineWidth = max(gridLineWidth, 0.02);
     
-    // Check if we're near a grid line (left, right, top, or bottom edge of cell)
-    bool isGridLine = cellPos.x < gridLineWidth || cellPos.x > (1.0 - gridLineWidth) ||
-                      cellPos.y < gridLineWidth || cellPos.y > (1.0 - gridLineWidth);
+    // Make outer border thicker for better visibility
+    float outerBorderWidth = isOuterBorder ? max(gridLineWidth * 2.0, 0.05) : gridLineWidth;
     
-    if (isGridLine) {
-      color = u_gridColor;
+    // Clamp to reasonable bounds
+    gridLineWidth = clamp(gridLineWidth, 0.02, 0.25);
+    outerBorderWidth = clamp(outerBorderWidth, 0.05, 0.3);
+    
+    // Calculate distance to nearest cell edge
+    float distToEdgeX = min(cellPos.x, 1.0 - cellPos.x);
+    float distToEdgeY = min(cellPos.y, 1.0 - cellPos.y);
+    float distToEdge = min(distToEdgeX, distToEdgeY);
+    
+    // Use appropriate width for outer border vs internal grid lines
+    float effectiveWidth = isOuterBorder ? outerBorderWidth : gridLineWidth;
+    
+    // Use smoothstep for anti-aliased grid lines
+    // This creates smoother, less janky grid lines that blend nicely
+    float gridLineFactor = 1.0 - smoothstep(0.0, effectiveWidth, distToEdge);
+    
+    // Ensure minimum visibility for all grid lines
+    // This prevents grid lines from becoming completely invisible
+    if (distToEdge < effectiveWidth * 1.5) {
+      gridLineFactor = max(gridLineFactor, 0.3);
     }
+    
+    // Ensure outer border is always clearly visible
+    if (isOuterBorder) {
+      gridLineFactor = max(gridLineFactor, 0.9);
+    }
+    
+    // Blend grid color with cell color based on grid line factor
+    color = mix(color, u_gridColor, gridLineFactor);
   }
   
   gl_FragColor = vec4(color, 1.0);

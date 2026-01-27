@@ -44,6 +44,14 @@ document.addEventListener('DOMContentLoaded', () => {
       webglCanvas.style.display = 'none';
       webglCanvas.style.width = canvasElement.style.width;
       webglCanvas.style.height = canvasElement.style.height;
+      
+      // Apply the same styling as the original canvas for consistent positioning
+      webglCanvas.style.margin = '0 auto';
+      webglCanvas.style.border = '2px solid #ddd';
+      webglCanvas.style.borderRadius = '8px';
+      webglCanvas.style.cursor = 'crosshair';
+      webglCanvas.style.background = '#fff';
+      
       canvasContainer.appendChild(webglCanvas);
       
       webglRenderer = new WebGLRenderer(webglCanvas, DEFAULT_CELL_SIZE);
