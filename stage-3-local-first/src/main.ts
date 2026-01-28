@@ -20,10 +20,11 @@
  * SYNC STRATEGY:
  * ==============
  * When game is RUNNING:
- *   - Game evolves locally (independent of Automerge)
- *   - We sync TO Automerge after each generation (one-way: local → Automerge)
- *   - We IGNORE syncs FROM Automerge (prevents overwriting evolving state)
- *   - This allows each device to evolve independently
+ *   - Before calculating each generation, sync FROM Automerge to get latest state
+ *   - Calculate next generation from the synced state
+ *   - Sync TO Automerge after each generation to share with other devices
+ *   - This ensures all devices evolve from the same state, preventing desync
+ *   - Generation conflicts are resolved by taking maximum (preserves progress)
  * 
  * When game is NOT RUNNING:
  *   - Full bidirectional sync (local ↔ Automerge)
@@ -114,9 +115,8 @@ async function initializeApp() {
   // ============================================================================
   // STEP 3: Track Local Game State
   // ============================================================================
-  // When game is running, it evolves independently from Automerge
-  // This flag prevents Automerge from overwriting our evolving state
-  let isGameRunningLocally = false;
+  // Note: We now check state.isRunning from Automerge instead of a local flag
+  // This ensures all devices stay synchronized when the game is running
 
   // ============================================================================
   // STEP 4: Create Game Engine
@@ -182,31 +182,61 @@ async function initializeApp() {
       generation: state.generation,
       isRunning: state.isRunning,
       config,
-      isGameRunningLocally
+      localGameRunning: game.isRunning()
     });
     
     // ========================================================================
-    // CRITICAL: Prevent Sync While Game is Running
+    // CRITICAL: Check Synced Running State, Not Local Flag
     // ========================================================================
-    // When the game is running, it evolves independently (calculates generations)
-    // If we sync FROM Automerge while running, we'd overwrite the evolving state
-    // with stale data from Automerge (which hasn't calculated the new generation yet)
+    // We check state.isRunning (from Automerge) instead of a local flag.
+    // This ensures all devices stay synchronized:
+    // - If ANY device starts the game, all devices see isRunning=true
+    // - All devices sync state to stay in sync
+    // - When game is running, we still sync FROM Automerge to get updates from other devices
     // 
-    // Solution: Ignore syncs FROM Automerge while running
-    // We still sync TO Automerge after each generation (see gameLoop)
-    if (isGameRunningLocally) {
-      console.log('[DEBUG] Game running locally, IGNORING sync from Automerge to prevent overwrite');
-      // Only update config if it changed (user might have changed grid size, etc.)
-      // But don't touch the game state (cells, generation, running state)
-      const currentConfig = game.getConfig();
-      if (config.width !== currentConfig.width || 
-          config.height !== currentConfig.height ||
-          config.cellSize !== currentConfig.cellSize ||
-          config.speed !== currentConfig.speed) {
-        console.log('[DEBUG] Config changed, updating config only');
-        game.setState({}, config);  // Only update config, preserve game state
+    // However, we need to be careful: if the local game is running and we receive
+    // a sync, we should only sync if the generation is newer or equal to avoid
+    // overwriting our own progress with stale data.
+    const localIsRunning = game.isRunning();
+    const remoteIsRunning = state.isRunning;
+    
+    // If remote says game is running but local doesn't, sync to start local game
+    if (remoteIsRunning && !localIsRunning) {
+      console.log('[DEBUG] Remote game is running, syncing state and starting local game');
+      game.setState(state, config);
+      game.start(); // Start the local game to match remote
+      return;
+    }
+    
+    // If both are running, sync only if remote generation is >= local generation
+    // This prevents overwriting newer local state with older remote state
+    if (remoteIsRunning && localIsRunning) {
+      const localGeneration = game.getGeneration();
+      const remoteGeneration = state.generation;
+      
+      if (remoteGeneration >= localGeneration) {
+        console.log('[DEBUG] Both running, remote gen >= local, syncing state');
+        // Sync state but keep local running state
+        game.setState({
+          liveCells: state.liveCells,
+          generation: state.generation,
+          width: state.width,
+          height: state.height
+        }, config);
+      } else {
+        console.log('[DEBUG] Both running, local gen > remote, ignoring sync to preserve local progress');
+        // Only update config if changed
+        const currentConfig = game.getConfig();
+        if (config.width !== currentConfig.width || 
+            config.height !== currentConfig.height ||
+            config.cellSize !== currentConfig.cellSize ||
+            config.speed !== currentConfig.speed) {
+          console.log('[DEBUG] Config changed, updating config only');
+          game.setState({}, config);
+        }
+        return;
       }
-      return;  // Exit early, don't sync state
+      return;
     }
     
     // ========================================================================
@@ -282,6 +312,13 @@ async function initializeApp() {
 
       // If enough time has passed, calculate next generation
       if (elapsed >= speed) {
+        // ====================================================================
+        // Sync FROM Automerge Before Calculating Next Generation
+        // ====================================================================
+        // This ensures we're working from the latest state from all devices
+        // This prevents desync by ensuring all devices evolve from the same state
+        automergeAdapter.syncFromAutomerge();
+        
         // Calculate next generation locally
         game.calculateNextGeneration();
         lastUpdateTime = currentTime;
@@ -290,8 +327,7 @@ async function initializeApp() {
         // Sync TO Automerge After Each Generation
         // ====================================================================
         // We sync the new state TO Automerge (one-way: local → Automerge)
-        // This persists the evolution to IndexedDB
-        // Note: This will trigger a change event, but we ignore it while running
+        // This persists the evolution to IndexedDB and shares with other devices
         const currentState = game.getState();
         automergeAdapter.syncToAutomerge(currentState, game.getConfig());
 
@@ -444,9 +480,11 @@ async function initializeApp() {
     }
 
     try {
-      // Clear the running flag so we can sync
-      isGameRunningLocally = false;
-      game.toggleRunning(); // Stop if running
+      // Stop game if running so we can sync
+      if (game.isRunning()) {
+        game.toggleRunning();
+        automergeAdapter.setRunning(false);
+      }
 
       await automergeAdapter.loadGameDocumentById(docId);
       
@@ -596,9 +634,6 @@ async function initializeApp() {
 
   // Start/Pause button handler
   startPauseButton.addEventListener('click', () => {
-    // Update the flag BEFORE toggling (so syncFromAutomerge knows the new state)
-    isGameRunningLocally = !game.isRunning();
-    
     // Toggle game running state
     game.toggleRunning();
 
@@ -611,9 +646,6 @@ async function initializeApp() {
 
   // Reset button handler
   resetButton.addEventListener('click', () => {
-    // Clear the running flag so we can sync from Automerge again
-    isGameRunningLocally = false;
-
     // Reset in Automerge - this will trigger syncFromAutomerge
     // which will reset the game state
     automergeAdapter.reset();
