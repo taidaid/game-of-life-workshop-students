@@ -18,7 +18,13 @@ export class Renderer {
   private minCanvasWidth: number = 500; // Minimum canvas width in pixels
   private minCanvasHeight: number = 500; // Minimum canvas height in pixels
 
-  // Dirty tracking - stores previous grid state
+  // TODO: Dirty tracking implementation
+  // You need to store the previous grid state so you can compare it with the current grid
+  // and only redraw cells that have changed. This dramatically improves performance by
+  // avoiding unnecessary redraws of unchanged cells.
+  // 
+  // Hint: Store a 2D array (boolean[][]) that represents the previous grid state.
+  // Initialize it to null to indicate no previous state exists yet.
   private previousGrid: boolean[][] | null = null;
 
   constructor(canvas: HTMLCanvasElement, cellSize: number = 10) {
@@ -86,6 +92,9 @@ export class Renderer {
     const width = this.canvas.width / (window.devicePixelRatio || 1);
     const height = this.canvas.height / (window.devicePixelRatio || 1);
     this.ctx.clearRect(0, 0, width, height);
+    // TODO: Reset dirty tracking when clearing the canvas
+    // When the canvas is cleared, you should reset the previousGrid to null
+    // so that the next render will be a full render (since there's no previous state to compare against)
     this.previousGrid = null; // Reset tracking
   }
 
@@ -102,21 +111,24 @@ export class Renderer {
       return;
     }
 
-    // Dirty tracking: only render changed cells
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const currentState = grid[y][x];
-        const previousState = this.previousGrid[y][x];
-
-        // Only redraw if cell state changed
-        if (currentState !== previousState) {
-          this.drawCell(x, y, currentState);
-        }
-      }
-    }
-
-    // Update previous grid state
-    this.previousGrid = grid.map(row => [...row]);
+    // TODO: Implement dirty tracking to only render changed cells
+    // 
+    // The goal of dirty tracking is to improve performance by only redrawing cells
+    // that have actually changed between renders, rather than redrawing the entire grid.
+    //
+    // Here's what you need to do:
+    // 1. Loop through all cells in the grid (nested loops for x and y)
+    // 2. For each cell, compare its current state (grid[y][x]) with its previous state (previousGrid[y][x])
+    // 3. If the states are different, call this.drawCell(x, y, currentState) to redraw only that cell
+    // 4. After checking all cells, update previousGrid to store a deep copy of the current grid
+    //    (use grid.map(row => [...row]) to create a copy, not a reference)
+    //
+    // This way, on the next render call, you'll be able to compare against this updated previousGrid
+    // and only redraw cells that changed again.
+    
+    // TODO: Loop through all cells and compare current vs previous state
+    // TODO: Only call drawCell() for cells that have changed
+    // TODO: After the loop, update previousGrid with a deep copy of the current grid
   }
 
   /**
@@ -135,8 +147,11 @@ export class Renderer {
       }
     }
 
-    // Store current state for dirty tracking
-    this.previousGrid = grid.map(row => [...row]);
+    // TODO: Store current state for dirty tracking after full render
+    // After doing a full render, you need to store the current grid state in previousGrid
+    // so that future incremental renders can compare against it.
+    // Make sure to create a deep copy using grid.map(row => [...row]) to avoid reference issues.
+    // TODO: Update previousGrid here with a deep copy of the current grid
   }
 
   /**
