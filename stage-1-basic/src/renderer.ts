@@ -89,15 +89,23 @@ export class Renderer {
   /**
    * Render the game state
    * Works with sparse data structure - only draws live cells
+   * 
+   * TODO: Understand why sparse rendering is efficient
+   * With a sparse data structure, we only need to draw the cells that are alive,
+   * rather than looping through the entire grid. For a sparse grid (few live cells),
+   * this is much faster. For example, a 1000x1000 grid with 100 live cells:
+   * - 2D array approach: 1,000,000 iterations (check every cell)
+   * - Sparse approach: 100 iterations (only draw live cells)
    */
   render(state: OptimizedGameState): void {
     this.clear();
 
-    // Draw all live cells
-    for (const key of state.liveCells) {
-      const cell = keyToCell(key);
-      this.drawCell(cell.x, cell.y, true);
-    }
+    // TODO: Render only live cells from the sparse data structure
+    // Loop through state.liveCells (which is a Set<string> of cell keys)
+    // For each key, convert it to coordinates using keyToCell(key)
+    // Then call this.drawCell(cell.x, cell.y, true) to draw the live cell
+    // 
+    // This is much more efficient than checking every cell in a 2D array!
   }
 
   /**

@@ -2,6 +2,11 @@
  * Optimized Game of Life engine
  * Uses sparse data structures (Set of live cell coordinates) for better performance
  * Only processes cells that are alive or have live neighbors
+ * 
+ * TODO: Understand sparse optimization
+ * Instead of storing the entire grid as a 2D array, this implementation uses a Set<string>
+ * to store only the coordinates of live cells (as "x,y" keys). This is much more memory-efficient
+ * when the grid is sparse (has few live cells), and allows us to only process cells that matter.
  */
 
 import { Cell, GameConfig } from '../../shared/types.js';
@@ -9,6 +14,14 @@ import { SURVIVE_COUNTS, BIRTH_COUNT, DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT } 
 import { cellToKey, keyToCell, getNeighbors, isInBounds } from '../../shared/utils.js';
 
 export interface OptimizedGameState {
+  // TODO: Understand the sparse data structure
+  // Instead of storing a 2D boolean array representing the entire grid,
+  // we store only the coordinates of live cells in a Set<string>.
+  // Each string is a key in the format "x,y" (e.g., "5,10").
+  // This is much more memory-efficient when the grid is sparse (few live cells).
+  // For example, a 1000x1000 grid with only 100 live cells would use:
+  // - 2D array: 1,000,000 booleans = ~1MB
+  // - Sparse Set: 100 strings = ~1KB
   liveCells: Set<string>; // Set of cell keys (e.g., "x,y")
   generation: number;
   isRunning: boolean;
@@ -108,6 +121,14 @@ export class GameOfLife {
 
   /**
    * Count living neighbors for a cell (only checks cells that could be neighbors)
+   * 
+   * TODO: Understand how neighbor counting works with sparse data
+   * With a sparse data structure, we can't just check grid[y-1][x-1], etc.
+   * Instead, we:
+   * 1. Get all 8 neighbor coordinates using getNeighbors()
+   * 2. Check if each neighbor is in bounds
+   * 3. Check if each neighbor is alive by looking it up in the liveCells Set
+   *    (using cellToKey() to convert coordinates to a string key)
    */
   private countNeighbors(x: number, y: number): number {
     let count = 0;
@@ -130,39 +151,38 @@ export class GameOfLife {
     const newLiveCells = new Set<string>();
     const cellsToCheck = new Set<string>();
 
-    // Collect all cells that need to be checked (live cells and their neighbors)
-    for (const key of this.state.liveCells) {
-      const cell = keyToCell(key);
-      cellsToCheck.add(key);
-      const neighbors = getNeighbors(cell);
-      for (const neighbor of neighbors) {
-        if (this.isInBounds(neighbor.x, neighbor.y)) {
-          cellsToCheck.add(cellToKey(neighbor));
-        }
-      }
-    }
+    // TODO: Implement sparse optimization for calculating next generation
+    //
+    // The key insight of sparse optimization is that we don't need to check every cell in the grid.
+    // We only need to check:
+    // 1. Cells that are currently alive (they might die)
+    // 2. Dead cells that have at least one live neighbor (they might be born)
+    //
+    // Step 1: Collect all cells that need to be checked
+    // - Loop through all live cells in this.state.liveCells
+    // - For each live cell, add it to cellsToCheck
+    // - For each live cell, also add all of its neighbors to cellsToCheck
+    //   (use getNeighbors() to get neighbors, and cellToKey() to convert to string keys)
+    // - Make sure to check bounds using isInBounds() before adding neighbors
+    //
+    // Step 2: Process only the cells we collected
+    // - Loop through cellsToCheck
+    // - For each cell, count its live neighbors using countNeighbors()
+    // - Check if the cell is currently alive using this.state.liveCells.has(key)
+    // - Apply Conway's rules:
+    //   - If alive: survives if it has 2 or 3 neighbors (SURVIVE_COUNTS.includes(neighbors))
+    //   - If dead: becomes alive if it has exactly 3 neighbors (neighbors === BIRTH_COUNT)
+    // - Add cells that will be alive in the next generation to newLiveCells
+    //
+    // Step 3: Update state
+    // - Replace this.state.liveCells with newLiveCells
+    // - Increment this.state.generation
 
-    // Only check cells that are alive or have live neighbors
-    for (const key of cellsToCheck) {
-      const cell = keyToCell(key);
-      const neighbors = this.countNeighbors(cell.x, cell.y);
-      const isAlive = this.state.liveCells.has(key);
-
-      if (isAlive) {
-        // Survival: A live cell survives if it has 2 or 3 neighbors
-        if (SURVIVE_COUNTS.includes(neighbors)) {
-          newLiveCells.add(key);
-        }
-      } else {
-        // Birth: A dead cell becomes alive if it has exactly 3 neighbors
-        if (neighbors === BIRTH_COUNT) {
-          newLiveCells.add(key);
-        }
-      }
-    }
-
-    this.state.liveCells = newLiveCells;
-    this.state.generation++;
+    // TODO: Collect all cells that need to be checked (live cells + their neighbors)
+    
+    // TODO: Process only the collected cells and apply Conway's rules
+    
+    // TODO: Update state with new live cells and increment generation
   }
 
   /**
