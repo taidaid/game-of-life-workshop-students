@@ -1,196 +1,230 @@
-# Stage 3: Local-First with Automerge
+# Stage 3: Local-First with Automerge - Exercise
 
-This stage implements local-first functionality for Conway's Game of Life using Automerge, a CRDT (Conflict-Free Replicated Data Type) library that enables automatic synchronization and offline-first capabilities.
+This is an **incomplete implementation** of the local-first Game of Life using Automerge. Your task is to complete the missing parts to make the application work.
 
-## What is Automerge?
+## Learning Objectives
 
-Automerge is a library for building local-first applications that:
-- **Work offline** - All data is stored locally in IndexedDB
-- **Sync automatically** - Changes merge seamlessly when devices reconnect
-- **Handle conflicts** - CRDTs ensure no data loss, even with concurrent edits
-- **No server required** - Works completely client-side (network sync is optional)
+By completing this exercise, you will learn:
 
-Learn more at [automerge.org](https://automerge.org)
+1. **What CRDTs are** - Conflict-Free Replicated Data Types that merge automatically
+2. **How Automerge works** - Document-based CRDT library for local-first apps
+3. **Local-first principles** - Offline-first, instant updates, seamless sync
+4. **Bidirectional sync patterns** - Syncing state between app and data layer
+
+## Time Estimate
+
+This exercise should take approximately **45-60 minutes** to complete.
+
+## Prerequisites
+
+1. Basic TypeScript knowledge
+2. Understanding of async/await
+3. Familiarity with browser APIs (localStorage, IndexedDB concept)
 
 ## Setup Instructions
 
-### Prerequisites
+### 1. Install Dependencies
 
-1. **Install Dependencies**
-   ```bash
-   npm install
-   ```
-
-2. **No Server Required!**
-   - Unlike traditional sync solutions, Automerge works entirely client-side
-   - Data is stored in browser IndexedDB
-   - No backend setup needed for local-first functionality
-
-### Running the Application
-
-1. **Start Development Server**
-   ```bash
-   npm run dev:stage3
-   ```
-
-2. **Open in Browser**
-   Navigate to `http://localhost:8002`
-
-3. **Build for Production**
-   ```bash
-   npm run build:stage3
-   ```
-
-## Features
-
-### Local-First Capabilities
-
-- **Automatic Persistence**: Game state is automatically saved to IndexedDB
-- **Offline Support**: Works completely offline - no internet connection required
-- **Instant Updates**: Changes are saved immediately, no save button needed
-- **Conflict Resolution**: Multiple devices can edit simultaneously without conflicts
-
-### Game Features
-
-- **Game Controls**: Start, pause, reset, and clear the game
-- **Grid Customization**: Adjust grid size and speed
-- **Save/Load**: Export game state as JSON for backup
-- **Import**: Load previously exported game states
-- **Document Sharing**: Share document IDs to collaborate across devices
-
-## Architecture
-
-### Components
-
-- **`main.ts`**: Main application entry point with Automerge integration
-- **`automerge-adapter.ts`**: Adapter layer bridging game engine and Automerge documents
-- **`game.ts`**: Optimized game engine using sparse data structures
-- **`renderer.ts`**: Optimized renderer with dirty rectangle tracking
-
-### Data Flow
-
-```
-User Action → Game Engine → Automerge Adapter → Automerge Document → IndexedDB
-                                                      ↓
-                                              Change Event → Game Engine → UI Update
+```bash
+npm install
 ```
 
-### Document Structure
+### 2. Start Development Server
 
-Game state is stored in an Automerge document with the following structure:
+```bash
+npm run dev:stage3
+```
+
+### 3. Open in Browser
+
+Navigate to `http://localhost:8002`
+
+You'll see the game UI, but it won't work properly until you complete the TODOs!
+
+## Exercise Overview
+
+The incomplete code is in `src/automerge-adapter.ts`. There are **5 TODO sections** to complete:
+
+### TODO #1: Initialize Repository (~5 min)
+
+**File:** `automerge-adapter.ts` - `initRepository()` method
+
+Create the Automerge repository with:
+- `IndexedDBStorageAdapter` - For local persistence
+- `WebSocketClientAdapter` - For network sync (optional)
 
 ```typescript
-interface GameDocument {
-  liveCells: Record<string, boolean>;  // Key: "x,y", Value: true (alive)
-  generation: number;
-  isRunning: boolean;
-  config: {
-    width: number;
-    height: number;
-    cellSize: number;
-    speed: number;
-  };
-  lastModified: number;  // timestamp
+// What you need to add:
+const storageAdapter = new IndexedDBStorageAdapter();
+const networkAdapter = new WebSocketClientAdapter('wss://sync.automerge.org');
+this.repo = new Repo({
+  storage: storageAdapter,
+  network: [networkAdapter],
+});
+```
+
+### TODO #2: Load/Create Document (~15 min)
+
+**File:** `automerge-adapter.ts` - `loadGameDocument()` method
+
+Implement document loading:
+1. Check localStorage for existing document ID
+2. Load existing document OR create new one
+3. Initialize document with default values
+4. Set up change listener
+
+Key APIs:
+- `this.repo.find<GameDocument>(docUrl)` - Find existing document
+- `this.repo.create<GameDocument>()` - Create new document
+- `handle.whenReady()` - Wait for document to be ready
+- `handle.change((doc) => { ... })` - Modify document
+- `handle.on('change', callback)` - Listen for changes
+
+### TODO #3: Sync FROM Automerge (~10 min)
+
+**File:** `automerge-adapter.ts` - `syncFromAutomerge()` method
+
+Convert Automerge document to game state:
+1. Get document with `handle.docSync()`
+2. Convert `Record<string, boolean>` to `Set<string>`
+3. Build `OptimizedGameState` and `OptimizedGameConfig`
+4. Call the callback
+
+### TODO #4: Sync TO Automerge (~10 min)
+
+**File:** `automerge-adapter.ts` - `syncToAutomerge()` method
+
+Save game state to Automerge document:
+1. Use `handle.change()` to modify document
+2. Update live cells (add new, remove dead)
+3. Update generation with conflict resolution (`Math.max`)
+4. Update config and timestamp
+
+### TODO #5: Toggle Cell (~5 min)
+
+**File:** `automerge-adapter.ts` - `toggleCell()` method
+
+Toggle a single cell:
+1. Convert coordinates to key with `cellToKey({ x, y })`
+2. Use `handle.change()` to toggle the cell state
+
+## Testing Your Implementation
+
+After completing each TODO, test your changes:
+
+1. **TODO #1:** Check browser console for "Repository initialized" message
+2. **TODO #2:** Check console for "Document loaded" or "Document created" messages
+3. **TODO #3:** The game grid should render any saved state from previous sessions
+4. **TODO #4:** Start the game, let it run a few generations, refresh the page - state should persist
+5. **TODO #5:** Click on cells - they should toggle and persist after refresh
+
+## Hints
+
+### Understanding handle.change()
+
+```typescript
+// This is how you modify Automerge documents
+this.handle.change((doc: GameDocument) => {
+  // Inside this function, 'doc' is mutable
+  // Changes are tracked automatically
+  doc.generation = 5;
+  doc.liveCells["5,10"] = true;
+  delete doc.liveCells["3,4"];
+});
+```
+
+### Understanding handle.docSync()
+
+```typescript
+// This gets the current document state (read-only)
+const doc = this.handle.docSync();
+console.log(doc.generation);  // Read values
+// doc.generation = 5;  // ERROR: Can't modify, use handle.change() instead
+```
+
+### The isSyncing Flag
+
+```typescript
+// This prevents infinite loops:
+// 1. We change document
+// 2. Change triggers 'change' event
+// 3. Event calls syncFromAutomerge()
+// 4. Without isSyncing check, we'd sync back, triggering another event...
+
+this.isSyncing = true;
+try {
+  this.handle.change((doc) => { ... });
+} finally {
+  this.isSyncing = false;
 }
 ```
 
-## Usage
+## Solution Reference
 
-### Basic Usage
+If you get stuck, the complete implementation is available in the `stage-3-local-first` branch:
 
-1. **Start the app** - Game state loads automatically from IndexedDB
-2. **Edit cells** - Click on the canvas to toggle cells (saved automatically)
-3. **Adjust settings** - Change grid size or speed (persisted automatically)
-4. **Close and reopen** - Your game state is preserved!
+```bash
+git checkout stage-3-local-first
+```
 
-### Export/Import
+Compare your solution with the reference to see different approaches.
 
-**Export Game State:**
-1. Click the "Save" button
-2. A JSON file will be downloaded
-3. Keep this file as a backup
+## Key Concepts
 
-**Import Game State:**
-1. Click the "Load" button
-2. Select a previously exported JSON file
-3. Enter a name for the document
-4. Your game state will be restored
+### Local-First Principles
 
-### Document Sharing
+1. **Offline-First**: Works completely without internet
+2. **Instant Updates**: Changes happen immediately, no server round-trip
+3. **Data Ownership**: User's data stays on their device
+4. **Seamless Sync**: Changes merge automatically when online
 
-You can share your game document with others by:
-1. Copying the document ID from the UI
-2. Sharing the URL (which includes the document ID)
-3. Others can join by entering the document ID or opening the shared URL
+### CRDT (Conflict-Free Replicated Data Type)
 
-## How It Works
+CRDTs are data structures that can be edited concurrently and merge automatically:
+- No central server needed for conflict resolution
+- All replicas converge to the same state
+- Perfect for collaborative and offline-first apps
 
-### Initialization
+### Automerge Document Model
 
-1. **Repository Setup**: Automerge Repo is initialized with IndexedDB storage
-2. **Document Loading**: Game document is loaded or created if it doesn't exist
-3. **State Sync**: Initial state is synced from Automerge to the game engine
-4. **Event Listeners**: Document change listeners are set up for reactive updates
+- Documents are immutable (changes create new versions)
+- Full change history is maintained
+- Changes from any source merge automatically
+- Use `handle.change()` to make modifications
 
-### Synchronization Strategy
+## Architecture
 
-- **User Actions** (cell toggles, config changes): Update Automerge document immediately
-- **Generation Evolution**: Generation count is updated, but each device can evolve independently
-- **Conflict Resolution**: 
-  - Cell states: Last-write-wins (handled automatically by Automerge)
-  - Generation: Maximum generation is preserved when merging
-
-### Offline Behavior
-
-- All operations work offline
-- Changes are queued locally in IndexedDB
-- When devices reconnect, changes merge automatically
-- No data loss, even with concurrent edits
-
-## Technical Details
-
-### Dependencies
-
-- `@automerge/automerge`: Core CRDT library
-- `@automerge/automerge-repo`: Document repository management
-- `@automerge/automerge-repo-storage-indexeddb`: IndexedDB storage adapter
-- `@automerge/automerge-repo-network-websocket`: WebSocket network adapter for syncing
-- `vite-plugin-wasm`: Required for Automerge's WebAssembly support
-
-### Storage
-
-- **Location**: Browser IndexedDB
-- **Database Name**: Managed by Automerge Repo
-- **Persistence**: Survives browser restarts
-- **Size**: Efficient storage of sparse cell data
-
-### Performance
-
-- **Large Grids**: Automerge handles large documents efficiently
-- **Rapid Changes**: Updates are batched and optimized
-- **Memory**: Efficient CRDT representation
+```
+User Action → Game Engine → Automerge Adapter → Automerge Document → IndexedDB
+                                                       ↓
+                                               Change Event
+                                                       ↓
+                                            syncFromAutomerge()
+                                                       ↓
+                                               Game Engine → UI
+```
 
 ## Troubleshooting
 
-### WebAssembly Errors
+### "Repository not initialized" Error
 
-If you see WASM-related errors, ensure `vite-plugin-wasm` is installed and configured in `vite.config.ts`.
+Make sure TODO #1 is complete and `this.repo` is being set.
 
-### Data Not Persisting
+### Cells Not Toggling
 
-1. Check browser console for errors
-2. Verify IndexedDB is enabled in your browser
-3. Check browser storage limits
+Check TODO #5 - make sure `cellToKey` is called and `handle.change()` is used.
 
-### Import/Export Issues
+### State Not Persisting
 
-- Ensure JSON files are valid
-- Check that the document structure matches the expected format
-- Verify file permissions
+Check TODOs #2 and #4 - document needs to be saved and synced properly.
+
+### Infinite Loop / Browser Freezing
+
+Make sure `isSyncing` flag is being checked in `syncFromAutomerge()`.
 
 ## Resources
 
 - [Automerge Documentation](https://automerge.org/docs/)
 - [Automerge Tutorial](https://automerge.org/docs/tutorial/)
 - [CRDTs Explained](https://automerge.org/docs/concepts/)
-- [Local-First Principles](https://www.inkandswitch.com/local-first/)
+- [Local-First Software](https://www.inkandswitch.com/local-first/)

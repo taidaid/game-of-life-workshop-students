@@ -2,6 +2,14 @@
  * Automerge adapter for Game of Life
  * Bridges between the game engine and Automerge document storage
  * 
+ * ============================================================================
+ * EXERCISE: Implementing Local-First Sync with Automerge
+ * ============================================================================
+ * 
+ * In this exercise, you'll complete the Automerge integration for the Game of Life.
+ * The goal is to understand how CRDTs (Conflict-Free Replicated Data Types) work
+ * and how to build local-first applications that sync automatically.
+ * 
  * WHAT IS AUTOMERGE?
  * ==================
  * Automerge is a CRDT (Conflict-Free Replicated Data Type) library.
@@ -50,6 +58,27 @@
  * 
  * This is why CRDTs are powerful - conflicts are resolved deterministically
  * without needing a central server or manual conflict resolution!
+ * 
+ * ============================================================================
+ * TASKS TO COMPLETE (marked with TODO):
+ * ============================================================================
+ * 
+ * 1. initRepository() - Initialize the Automerge repository with storage adapters
+ * 2. loadGameDocument() - Load or create a game document by identifier
+ * 3. syncFromAutomerge() - Sync state FROM Automerge TO the game engine
+ * 4. syncToAutomerge() - Sync state TO Automerge FROM the game engine
+ * 5. toggleCell() - Toggle a single cell in the Automerge document
+ * 
+ * ============================================================================
+ * HINTS:
+ * ============================================================================
+ * 
+ * - Use handle.change((doc) => { ... }) to modify Automerge documents
+ * - Use handle.docSync() to get the current document state synchronously
+ * - Document changes are reactive - they trigger 'change' events automatically
+ * - The isSyncing flag prevents circular updates (explained below)
+ * 
+ * ============================================================================
  */
 
 import { Repo, DocHandle } from '@automerge/automerge-repo';
@@ -133,59 +162,104 @@ export class AutomergeGameAdapter {
   private isSyncing = false;
 
   /**
-   * Initialize the Automerge repository with IndexedDB storage and network sync
+   * ============================================================================
+   * TODO #1: Initialize the Automerge repository
+   * ============================================================================
    * 
    * The repository is the central manager for all Automerge documents.
-   * We configure it to use:
-   * - IndexedDBStorageAdapter: Stores documents in browser's IndexedDB
-   *   - Persists data across page reloads
-   *   - Works completely offline
-   * - WebSocketClientAdapter: Syncs documents over the network
-   *   - Connects to public sync server at wss://sync.automerge.org
-   *   - Enables real-time collaboration across devices
-   *   - Automatically syncs when online, works offline when disconnected
+   * You need to configure it with:
    * 
-   * This is called once at app startup.
+   * 1. IndexedDBStorageAdapter - Stores documents in browser's IndexedDB
+   *    - Persists data across page reloads
+   *    - Works completely offline
+   * 
+   * 2. WebSocketClientAdapter - Syncs documents over the network (optional)
+   *    - Connect to: 'wss://sync.automerge.org' (public sync server)
+   *    - Enables real-time collaboration across devices
+   *    - Automatically syncs when online, works offline when disconnected
+   * 
+   * STEPS:
+   * 1. Check if repo already exists (return early if so)
+   * 2. Create a new IndexedDBStorageAdapter
+   * 3. Create a new WebSocketClientAdapter with the sync server URL
+   * 4. Create a new Repo with { storage: ..., network: [...] }
+   * 5. Store the repo in this.repo
+   * 
+   * EXAMPLE CODE:
+   * ```typescript
+   * const storageAdapter = new IndexedDBStorageAdapter();
+   * const networkAdapter = new WebSocketClientAdapter('wss://sync.automerge.org');
+   * this.repo = new Repo({
+   *   storage: storageAdapter,
+   *   network: [networkAdapter],
+   * });
+   * ```
    */
   async initRepository(): Promise<void> {
     if (this.repo) {
       return; // Already initialized
     }
 
-    // Create IndexedDB storage adapter
-    // This handles all the low-level IndexedDB operations
-    const storageAdapter = new IndexedDBStorageAdapter();
+    // TODO: Create IndexedDB storage adapter
+    // HINT: const storageAdapter = new IndexedDBStorageAdapter();
     
-    // Create WebSocket network adapter for syncing over the internet
-    // This connects to the public Automerge sync server
-    // Note: For production, you should run your own sync server
-    const networkAdapter = new WebSocketClientAdapter('wss://sync.automerge.org');
+    // TODO: Create WebSocket network adapter for syncing
+    // HINT: const networkAdapter = new WebSocketClientAdapter('wss://sync.automerge.org');
     
-    // Create repository with storage and network adapters
-    // The repo will automatically:
-    // - Save/load documents from IndexedDB (local persistence)
-    // - Sync changes over WebSocket (network collaboration)
-    this.repo = new Repo({
-      storage: storageAdapter,
-      network: [networkAdapter],
-    });
+    // TODO: Create repository with storage and network adapters
+    // HINT: this.repo = new Repo({ storage: ..., network: [...] });
     
     console.log('[DEBUG Automerge] Repository initialized with IndexedDB storage and WebSocket network sync');
   }
 
   /**
-   * Load or create a game document by identifier
+   * ============================================================================
+   * TODO #2: Load or create a game document by identifier
+   * ============================================================================
    * 
    * Documents are identified by a string (like "default").
    * We use localStorage to map identifiers to Automerge document IDs.
    * 
-   * Flow:
-   * 1. Check localStorage for existing document ID
-   * 2. If found, load that document
-   * 3. If not found, create new document
+   * FLOW:
+   * 1. Check localStorage for existing document ID using key: `automerge-doc-id-${url}`
+   * 2. If found, load that document using repo.find()
+   * 3. If not found, create new document using repo.create()
    * 4. Store document ID in localStorage for next time
-   * 5. Initialize document if empty
-   * 6. Set up change listener
+   * 5. Initialize empty documents with default values
+   * 6. Set up change listener with handle.on('change', ...)
+   * 
+   * LOADING AN EXISTING DOCUMENT:
+   * ```typescript
+   * const docUrl = `automerge:${docId}` as any;
+   * this.handle = await this.repo.find<GameDocument>(docUrl);
+   * await this.handle.whenReady();
+   * ```
+   * 
+   * CREATING A NEW DOCUMENT:
+   * ```typescript
+   * this.handle = this.repo.create<GameDocument>();
+   * await this.handle.whenReady();
+   * docId = this.handle.documentId;
+   * localStorage.setItem(storageKey, docId);
+   * ```
+   * 
+   * INITIALIZING DOCUMENT (using handle.change):
+   * ```typescript
+   * this.handle.change((doc: GameDocument) => {
+   *   doc.liveCells = {};
+   *   doc.generation = 0;
+   *   doc.isRunning = false;
+   *   doc.config = { width: 100, height: 100, cellSize: 10, speed: 100 };
+   *   doc.lastModified = Date.now();
+   * });
+   * ```
+   * 
+   * SETTING UP CHANGE LISTENER:
+   * ```typescript
+   * this.handle.on('change', () => {
+   *   this.syncFromAutomerge();
+   * });
+   * ```
    * 
    * @param url Document identifier (e.g., "default", "my-game", etc.)
    */
@@ -201,94 +275,68 @@ export class AutomergeGameAdapter {
     console.log('[DEBUG Automerge] Loading document with identifier:', url);
 
     // ========================================================================
-    // Document ID Management
+    // STEP 1: Check localStorage for existing document ID
     // ========================================================================
-    // Automerge documents have unique IDs (like UUIDs).
-    // We store the mapping from user-friendly names ("default") to document IDs
-    // in localStorage so we can find the document again later.
     const storageKey = `automerge-doc-id-${url}`;
     let docId: string | null = localStorage.getItem(storageKey);
 
     if (docId) {
       console.log('[DEBUG Automerge] Found existing document ID:', docId);
-      // Try to find existing document by ID
+      // TODO: Load existing document by ID
+      // HINT: Use repo.find() with the docUrl format: `automerge:${docId}`
+      // HINT: Wait for document to be ready with await this.handle.whenReady()
       try {
-        // Automerge document URLs follow the format: "automerge:{documentId}"
-        const docUrl = `automerge:${docId}` as any;
-        this.handle = await this.repo.find<GameDocument>(docUrl);
-        await this.handle.whenReady();
+        // TODO: Load the document
+        // const docUrl = `automerge:${docId}` as any;
+        // this.handle = await this.repo.find<GameDocument>(docUrl);
+        // await this.handle.whenReady();
         console.log('[DEBUG Automerge] Existing document loaded');
       } catch (error) {
-        // Document might have been deleted or ID is invalid
         console.log('[DEBUG Automerge] Failed to load existing document, creating new one:', error);
         docId = null;
       }
     }
 
     // ========================================================================
-    // Create New Document if Needed
+    // STEP 2: Create New Document if Needed
     // ========================================================================
-    // If no existing document found, create a new one
-    // repo.create() returns a handle to a new, empty document
     if (!this.handle || !docId) {
       console.log('[DEBUG Automerge] Creating new document');
-      this.handle = this.repo.create<GameDocument>();
-      await this.handle.whenReady();
+      // TODO: Create a new document
+      // HINT: this.handle = this.repo.create<GameDocument>();
+      // HINT: await this.handle.whenReady();
       
-      // Store the document ID for future use
-      docId = this.handle.documentId;
-      localStorage.setItem(storageKey, docId);
+      // TODO: Store the document ID in localStorage
+      // HINT: docId = this.handle.documentId;
+      // HINT: localStorage.setItem(storageKey, docId);
       console.log('[DEBUG Automerge] New document created with ID:', docId);
 
       // ====================================================================
-      // Initialize Document with Default Values
+      // STEP 3: Initialize Document with Default Values
       // ====================================================================
-      // New documents are empty, so we initialize them with default game state
-      // handle.change() is how we modify Automerge documents
-      // The function receives the current document and we modify it
-      this.handle.change((doc: GameDocument) => {
-        doc.liveCells = {};  // Empty grid
-        doc.generation = 0;
-        doc.isRunning = false;
-        doc.config = {
-          width: 100,
-          height: 100,
-          cellSize: 10,
-          speed: 100,
-        };
-        doc.lastModified = Date.now();
-      });
+      // TODO: Initialize the document with default game state
+      // HINT: Use this.handle.change((doc: GameDocument) => { ... })
+      // HINT: Set: doc.liveCells = {}, doc.generation = 0, doc.isRunning = false
+      // HINT: Set: doc.config = { width: 100, height: 100, cellSize: 10, speed: 100 }
+      // HINT: Set: doc.lastModified = Date.now()
+      
       console.log('[DEBUG Automerge] Document initialized');
     } else {
       // Document exists, but check if it needs initialization
       const currentDoc = this.handle.docSync();
       if (!currentDoc || Object.keys(currentDoc).length === 0) {
         console.log('[DEBUG Automerge] Document exists but is empty, initializing');
-        this.handle.change((doc: GameDocument) => {
-          doc.liveCells = {};
-          doc.generation = 0;
-          doc.isRunning = false;
-          doc.config = {
-            width: 100,
-            height: 100,
-            cellSize: 10,
-            speed: 100,
-          };
-          doc.lastModified = Date.now();
-        });
+        // TODO: Initialize empty document (same as above)
       }
     }
 
     // ========================================================================
-    // Set Up Change Listener
+    // STEP 4: Set Up Change Listener
     // ========================================================================
-    // Whenever the document changes (from any source), this event fires
-    // We use this to sync changes back to the game engine
+    // TODO: Set up change listener to sync when document changes
+    // HINT: this.handle.on('change', () => { this.syncFromAutomerge(); });
     if (this.handle) {
-      this.handle.on('change', () => {
-        // When document changes, sync the new state to game engine
-        this.syncFromAutomerge();
-      });
+      // TODO: Add change listener here
       console.log('[DEBUG Automerge] Change listener attached');
     }
   }
@@ -306,7 +354,9 @@ export class AutomergeGameAdapter {
   }
 
   /**
-   * Sync game state FROM Automerge document TO game engine
+   * ============================================================================
+   * TODO #3: Sync game state FROM Automerge document TO game engine
+   * ============================================================================
    * 
    * This is called whenever the Automerge document changes.
    * It reads the current document state and calls the callback to update the game engine.
@@ -314,10 +364,42 @@ export class AutomergeGameAdapter {
    * CONFLICT RESOLUTION:
    * - Automerge automatically handles conflicts using CRDT semantics
    * - Cell states: Last-write-wins (deterministic)
-   * - Generation: Maximum value preserved
+   * - Generation: We use the document's generation
    * - Config: Last-write-wins per field
    * 
-   * This is one-way sync: Automerge → Game Engine
+   * STEPS:
+   * 1. Early return if no handle, is syncing, or no callback
+   * 2. Get current document with handle.docSync()
+   * 3. Convert liveCells from Record<string, boolean> to Set<string>
+   * 4. Build OptimizedGameState object
+   * 5. Build OptimizedGameConfig object  
+   * 6. Call the callback with state and config
+   * 
+   * CONVERTING LIVE CELLS:
+   * Automerge stores cells as: { "5,10": true, "6,11": true, ... }
+   * Game engine uses Set<string>: Set("5,10", "6,11", ...)
+   * 
+   * ```typescript
+   * const liveCells = new Set<string>();
+   * if (doc.liveCells) {
+   *   for (const [key, value] of Object.entries(doc.liveCells)) {
+   *     if (value === true) {
+   *       liveCells.add(key);
+   *     }
+   *   }
+   * }
+   * ```
+   * 
+   * BUILDING GAME STATE:
+   * ```typescript
+   * const state: OptimizedGameState = {
+   *   liveCells,
+   *   generation: doc.generation ?? 0,
+   *   isRunning: doc.isRunning ?? false,
+   *   width: doc.config?.width ?? 100,
+   *   height: doc.config?.height ?? 100,
+   * };
+   * ```
    */
   syncFromAutomerge(): void {
     console.log('[DEBUG Automerge] syncFromAutomerge called');
@@ -330,9 +412,10 @@ export class AutomergeGameAdapter {
       return;
     }
 
-    // Get current document state
-    // docSync() returns the current state synchronously
-    const doc = this.handle.docSync();
+    // TODO: Get current document state using docSync()
+    // HINT: const doc = this.handle.docSync();
+    const doc = null as unknown as GameDocument; // Replace with actual implementation
+    
     console.log('[DEBUG Automerge] Document:', doc ? 'exists' : 'null');
     console.log('[DEBUG Automerge] Callback exists?', !!this.onStateChangeCallback);
     
@@ -350,39 +433,36 @@ export class AutomergeGameAdapter {
     });
 
     // ========================================================================
-    // Convert Automerge Document to Game State
+    // TODO: Convert Automerge Document to Game State
     // ========================================================================
-    // Automerge stores cells as Record<string, boolean>
-    // Game engine uses Set<string> for efficient lookups
-    // We convert between these formats here
+    // STEP 1: Convert liveCells from Record<string, boolean> to Set<string>
+    // HINT: Create a new Set<string>() and add keys where value === true
     
     const liveCells = new Set<string>();
-    if (doc.liveCells) {
-      // Iterate over all entries in the Record
-      // Only include cells where value === true (alive)
-      for (const [key, value] of Object.entries(doc.liveCells)) {
-        if (value === true) {
-          liveCells.add(key);
-        }
-      }
-    }
+    // TODO: Populate liveCells from doc.liveCells
+    // for (const [key, value] of Object.entries(doc.liveCells)) {
+    //   if (value === true) {
+    //     liveCells.add(key);
+    //   }
+    // }
 
-    // Build game state object from document
-    // Use nullish coalescing (??) to provide defaults if fields are missing
+    // STEP 2: Build game state object from document
+    // TODO: Create the state object
     const state: OptimizedGameState = {
       liveCells,
-      generation: doc.generation ?? 0,
-      isRunning: doc.isRunning ?? false,
-      width: doc.config?.width ?? 100,
-      height: doc.config?.height ?? 100,
+      generation: 0, // TODO: Use doc.generation ?? 0
+      isRunning: false, // TODO: Use doc.isRunning ?? false
+      width: 100, // TODO: Use doc.config?.width ?? 100
+      height: 100, // TODO: Use doc.config?.height ?? 100
     };
 
-    // Build config object
+    // STEP 3: Build config object
+    // TODO: Create the config object
     const config: OptimizedGameConfig = {
-      width: doc.config?.width ?? 100,
-      height: doc.config?.height ?? 100,
-      cellSize: doc.config?.cellSize ?? 10,
-      speed: doc.config?.speed ?? 100,
+      width: 100, // TODO: Use doc.config?.width ?? 100
+      height: 100, // TODO: Use doc.config?.height ?? 100
+      cellSize: 10, // TODO: Use doc.config?.cellSize ?? 10
+      speed: 100, // TODO: Use doc.config?.speed ?? 100
     };
 
     console.log('[DEBUG Automerge] Calling callback with:', {
@@ -392,13 +472,14 @@ export class AutomergeGameAdapter {
     });
     
     // Call the callback to sync state to game engine
-    // This will update the game engine with the new state from Automerge
     this.onStateChangeCallback(state, config);
     console.log('[DEBUG Automerge] Callback completed');
   }
 
   /**
-   * Sync game state TO Automerge document FROM game engine
+   * ============================================================================
+   * TODO #4: Sync game state TO Automerge document FROM game engine
+   * ============================================================================
    * 
    * This is called when we want to persist game state to Automerge.
    * It updates the Automerge document with the current game state.
@@ -408,7 +489,44 @@ export class AutomergeGameAdapter {
    * - Generation: Maximum value (preserve highest generation when merging)
    * - Config: Last-write-wins per field
    * 
-   * This is one-way sync: Game Engine → Automerge
+   * STEPS:
+   * 1. Early return if no handle or is syncing
+   * 2. Set isSyncing = true to prevent circular updates
+   * 3. Use handle.change() to modify the document
+   * 4. Inside change callback:
+   *    a. Update live cells (remove dead cells, add live cells)
+   *    b. Update generation using Math.max for conflict resolution
+   *    c. Update isRunning
+   *    d. Update config
+   *    e. Update lastModified timestamp
+   * 5. Set isSyncing = false in finally block
+   * 
+   * UPDATING LIVE CELLS:
+   * ```typescript
+   * // Get current cells in document
+   * const currentCells = new Set<string>();
+   * if (doc.liveCells) {
+   *   for (const key of Object.keys(doc.liveCells)) {
+   *     currentCells.add(key);
+   *   }
+   * } else {
+   *   doc.liveCells = {};
+   * }
+   * 
+   * // Remove cells that are no longer alive
+   * for (const key of currentCells) {
+   *   if (!state.liveCells.has(key)) {
+   *     delete doc.liveCells[key];
+   *   }
+   * }
+   * 
+   * // Add new live cells
+   * for (const key of state.liveCells) {
+   *   if (!currentCells.has(key)) {
+   *     doc.liveCells[key] = true;
+   *   }
+   * }
+   * ```
    * 
    * @param state Current game state from game engine
    * @param config Current game config from game engine
@@ -421,69 +539,26 @@ export class AutomergeGameAdapter {
     // Set flag to prevent this update from triggering syncFromAutomerge
     this.isSyncing = true;
     try {
-      // Modify the Automerge document
-      // handle.change() receives the current document and we modify it
-      this.handle.change((doc: GameDocument) => {
-        // ====================================================================
-        // Update Live Cells
-        // ====================================================================
-        // We need to sync the Set<string> from game engine to Record<string, boolean> in Automerge
-        
-        // Get current cells in document
-        const currentCells = new Set<string>();
-        if (doc.liveCells) {
-          for (const key of Object.keys(doc.liveCells)) {
-            currentCells.add(key);
-          }
-        } else {
-          doc.liveCells = {};
-        }
-
-        // Remove cells that are no longer alive
-        // (cells that exist in document but not in game state)
-        for (const key of currentCells) {
-          if (!state.liveCells.has(key)) {
-            delete doc.liveCells[key];
-          }
-        }
-
-        // Add new live cells
-        // (cells that exist in game state but not in document)
-        for (const key of state.liveCells) {
-          if (!currentCells.has(key)) {
-            doc.liveCells[key] = true;
-          }
-        }
-
-        // ====================================================================
-        // Update Generation (Conflict Resolution)
-        // ====================================================================
-        // Use maximum generation to preserve progress when merging
-        // This ensures if two devices evolve independently, we keep the highest generation
-        const currentGeneration = doc.generation ?? 0;
-        doc.generation = Math.max(currentGeneration, state.generation);
-
-        // ====================================================================
-        // Update Running State
-        // ====================================================================
-        // Last-write-wins: most recent running state wins
-        doc.isRunning = state.isRunning;
-
-        // ====================================================================
-        // Update Config
-        // ====================================================================
-        // Last-write-wins per field: most recent config values win
-        if (!doc.config) {
-          doc.config = { width: 100, height: 100, cellSize: 10, speed: 100 };
-        }
-        doc.config.width = config.width;
-        doc.config.height = config.height;
-        doc.config.cellSize = config.cellSize;
-        doc.config.speed = config.speed;
-        
-        // Update timestamp
-        doc.lastModified = Date.now();
-      });
+      // TODO: Modify the Automerge document using handle.change()
+      // HINT: this.handle.change((doc: GameDocument) => { ... });
+      
+      // Inside the change callback, you need to:
+      
+      // 1. Update live cells
+      // TODO: Get current cells, remove dead cells, add new live cells
+      
+      // 2. Update generation with conflict resolution (use maximum)
+      // HINT: doc.generation = Math.max(doc.generation ?? 0, state.generation);
+      
+      // 3. Update running state
+      // HINT: doc.isRunning = state.isRunning;
+      
+      // 4. Update config
+      // HINT: Initialize doc.config if needed, then update each field
+      
+      // 5. Update timestamp
+      // HINT: doc.lastModified = Date.now();
+      
     } finally {
       // Always clear the flag, even if there's an error
       this.isSyncing = false;
@@ -491,11 +566,41 @@ export class AutomergeGameAdapter {
   }
 
   /**
-   * Toggle a cell in the Automerge document
+   * ============================================================================
+   * TODO #5: Toggle a cell in the Automerge document
+   * ============================================================================
    * 
    * This is called when user clicks on a cell.
    * It updates the Automerge document, which triggers a change event,
    * which syncs back to the game engine.
+   * 
+   * STEPS:
+   * 1. Early return if no handle
+   * 2. Convert coordinates to cell key using cellToKey()
+   * 3. Use handle.change() to modify the document
+   * 4. Inside change callback:
+   *    a. Ensure doc.liveCells exists
+   *    b. If cell is alive (doc.liveCells[key] === true), delete it
+   *    c. If cell is dead, set doc.liveCells[key] = true
+   *    d. Update lastModified timestamp
+   * 
+   * EXAMPLE:
+   * ```typescript
+   * const key = cellToKey({ x, y });  // e.g., "5,10"
+   * 
+   * this.handle.change((doc: GameDocument) => {
+   *   if (!doc.liveCells) {
+   *     doc.liveCells = {};
+   *   }
+   *   
+   *   if (doc.liveCells[key] === true) {
+   *     delete doc.liveCells[key];  // Cell was alive, now dead
+   *   } else {
+   *     doc.liveCells[key] = true;  // Cell was dead, now alive
+   *   }
+   *   doc.lastModified = Date.now();
+   * });
+   * ```
    * 
    * @param x Cell X coordinate
    * @param y Cell Y coordinate
@@ -505,24 +610,11 @@ export class AutomergeGameAdapter {
       return;
     }
 
-    // Convert coordinates to cell key (e.g., "5,10")
-    const key = cellToKey({ x, y });
+    // TODO: Convert coordinates to cell key
+    // HINT: const key = cellToKey({ x, y });
     
-    // Update document
-    this.handle.change((doc: GameDocument) => {
-      // Ensure liveCells exists
-      if (!doc.liveCells) {
-        doc.liveCells = {};
-      }
-      
-      // Toggle cell: if alive, delete; if dead, set to true
-      if (doc.liveCells[key] === true) {
-        delete doc.liveCells[key];
-      } else {
-        doc.liveCells[key] = true;
-      }
-      doc.lastModified = Date.now();
-    });
+    // TODO: Update document using handle.change()
+    // HINT: Toggle the cell state and update lastModified
   }
 
   /**
